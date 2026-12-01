@@ -21,7 +21,10 @@ const spanish = {
   'Save unavailable for this circuit':'Partida no disponible para este circuito', 'Storage unavailable':'No se puede guardar',
   'Audio playback is unavailable.':'Audio no disponible.', 'Reload game':'Recargar juego',
   'The race could not start. Reload to try again.':'No se pudo iniciar la carrera. Recarga la página para volver a intentarlo.',
-  'of':'de'
+  'of':'de', 'Handling':'Conducción', 'Event':'Evento', 'Circuit race':'Carrera de circuito', 'Balanced':'Equilibrado', 'Agile':'Ágil', 'Heavy':'Pesado',
+  'Adaptive music':'Música adaptativa', 'Gates':'Puertas', 'Time left':'Tiempo restante', 'Start relay':'Iniciar relevo', 'Time expired':'Tiempo agotado', 'Relay complete':'Relevo completado', 'Retry relay':'Repetir relevo', 'Next gate':'Próxima puerta', 'Left lane':'A la izquierda', 'Right lane':'A la derecha', 'Center lane':'En el centro', 'Gate cleared':'Puerta superada',
+  'Cross three marked recharge gates in order before the 95-second timer runs out.':'Cruza tres puertas de recarga en orden antes de que se agoten los 95 segundos.',
+  'Add at least three recharge pads in the workshop to play Midnight Relay.':'Añade al menos tres zonas de recarga en el editor para jugar Midnight Relay.'
 };
 let language = 'en';
 export function t(key) { return (language === 'es' && spanish[key]) || key; }

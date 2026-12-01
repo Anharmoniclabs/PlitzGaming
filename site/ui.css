@@ -150,3 +150,11 @@ dialog p {font-size:.9rem;margin:18px 0 0}
 
 .profiler{position:fixed;bottom:18px;right:18px;z-index:1000;pointer-events:none;max-width:96vw;white-space:pre;background:#071114e8;color:#b7f8df;padding:12px 15px;border:1px solid #476b66;border-radius:5px;font:12px/1.55 monospace;letter-spacing:0;text-transform:none}
 .profiler[hidden]{display:none}
+.loadout {display:flex;align-items:center;gap:16px;margin-top:16px}
+.loadout label {display:flex;flex-direction:column;gap:2px;align-items:flex-start}
+.loadout label>span {font:600 10px var(--mono);letter-spacing:.09em;text-transform:uppercase;color:#d8e1d9}
+.loadout select {max-width:160px;border:1px solid #a5beb36b;background:#101b24c9;border-radius:2px;padding:5px 5px;color:var(--ink);font:600 14px var(--body)}
+.loadout select:focus-visible {outline:2px solid white;outline-offset:2px}
+.loadout + .launch-row {margin-top:16px}.language-field input {width:18px;height:18px;accent-color:var(--accent)}
+.relay-target {position:absolute;top:83px;left:var(--pad);background:#15252ad9;border-left:2px solid var(--accent);padding:5px 10px;color:#fff;font:600 13px var(--mono)}
+@media(max-height:530px) and (orientation:landscape){.loadout{margin-top:5px;gap:8px}.loadout label{flex-direction:row;align-items:center}.loadout + .launch-row{margin-top:7px}.relay-target{top:70px}}

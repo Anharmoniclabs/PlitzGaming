@@ -101,3 +101,29 @@ test('Rust rig returns independent poses for visible flag animation', async () =
   assert.notDeepEqual(bindPose, animated);
   assert.deepEqual(animated, engine.rigPose(0.35, 1));
 });
+
+test('validated source missions and custom handling round-trip in v2 while legacy saves load', async () => {
+  const e = await createEngine({ bytes, seed: 12, storage: null });
+  assert.equal(e.setProfile({ thrust: 28, boostThrust: 18, brake: 57, steering: 1.18, drag: 0.0038 }), true);
+  assert.equal(e.profile().key, 'custom');
+  assert.equal(e.setProfile({ thrust: NaN, boostThrust: 12, brake: 50, steering: 1, drag: 0.003 }), false);
+  assert.equal(e.startMission('PLITZ-MISSION 1\nlimit_ticks=5\ntargets=1,2'), true);
+  e.step(1, 0, 0, false);
+  e.setPaused(true);
+  const session = e.save();
+  const expected = e.mission();
+  const handling = e.profile();
+  assert.equal(expected.deadlineTicks, 5);
+  assert.equal(expected.elapsed, 1 / 60);
+  assert.equal(e.startMission({ targetIds:[2, 2], seconds:5 }), false);
+  assert.deepEqual(e.mission(), expected);
+  e.reset(99);
+  assert.equal(e.restore(session), true);
+  assert.deepEqual(e.mission(), expected);
+  assert.deepEqual(e.profile(), handling);
+  const legacy = session.slice(4, 4 + 176);
+  assert.equal(e.restore(legacy), true);
+  assert.equal(e.profile().key,'balanced');
+  assert.equal(e.mission().status, 'idle');
+  assert.equal(e.snapshot().ticks, 1);
+});

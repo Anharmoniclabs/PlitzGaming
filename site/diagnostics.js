@@ -32,11 +32,17 @@ export function createDiagnostics(output) {
       lastFrame = stamp;
       if (count === 0 || stamp - lastRefresh < 400) return;
       lastRefresh = stamp;
+      const stream = renderer.streamingStats;
+      const residency = stream ? [
+        'Chunks     ' + stream.resident + ' resident, ' + stream.queued + ' queued',
+        'Mesh data  ' + (stream.bytes / 1048576).toFixed(2) + ' MiB, ' + stream.evictions + ' evictions',
+      ] : [];
       output.textContent = [
         'PLITZ FRAME PROFILER',
         'Renderer   ' + (renderer.backend || 'unknown'),
         'Sim tick   ' + tick + ' @ 60 Hz',
         'Samples    ' + count,
+        ...residency,
         '                 p50 / p95 / p99 (ms)',
         'Frame interval   ' + summary(frames),
         'Main thread      ' + summary(work),

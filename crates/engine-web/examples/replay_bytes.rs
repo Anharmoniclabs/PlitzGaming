@@ -23,7 +23,7 @@ fn main() -> io::Result<()> {
             f32::from(tick[2]) / 8.0,
             tick[3] != 0,
         );
-        out.write_all(&game.save_bytes())?;
+        out.write_all(&game.save_session())?;
     }
     out.flush()
 }

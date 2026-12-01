@@ -4,7 +4,18 @@
 
 ![Meridian Run starting grid rendered by PlitzGaming](docs/slipstream-grid.webp)
 
-PlitzGaming is a Rust game engine and **Slipstream**, a three-lap hovercraft racer. Race four AI pilots around Meridian Run. Rust advances the vehicles at 60 fixed ticks per second. The browser uses that same simulation compiled to WebAssembly and draws its state with a WebGL renderer and a Canvas fallback.
+PlitzGaming is a modular Rust game engine with native and WebAssembly hosts. Slipstream is its playable reference application. Its track, hovercraft and race rules exercise the engine alongside independent world-streaming, navigation, physics and networking examples.
+
+## Use an engine system independently
+
+The survey example runs an authored timed objective without loading a vehicle, course, game loop or graphics device. Change the trigger IDs and deadline in `crates/engine-runtime/examples/survey.mission` to define another scenario. The second command measures the browser renderer’s CPU mesh residency without a GPU.
+
+```sh
+cargo run --locked -p engine-runtime --example survey
+node scripts/check-stream-residency.mjs
+```
+
+The racing fixture reads its mission from `assets/missions/midnight-relay.mission` and its hovercraft tuning from `assets/vehicles/handling.csv`. Its physics adapter supplies trigger IDs to the same mission runtime that the survey uses.
 
 ## Play locally
 
@@ -14,7 +25,7 @@ Use Python 3 to serve the game from the repository root.
 python3 -m http.server 8080 --directory site
 ```
 
-Open [localhost:8080](http://localhost:8080). Press Enter to start. Use W to accelerate, A/D to steer, S to brake, Space to boost and Esc to pause. The browser player also exposes gamepad and touch controls. Press F3 or open `/?profile=1` to inspect frame timings during play.
+Open [localhost:8080](http://localhost:8080). Select Circuit or Midnight Relay and a vehicle handling profile, then press Enter to start. Use W to accelerate, A/D to steer, S to brake, Space to boost and Esc to pause. The browser player also exposes gamepad and touch controls. Press F3 or open `/?profile=1` to inspect frame timings during play.
 
 ## Build and test
 
@@ -90,7 +101,7 @@ The example streams neighboring blocks with multiple worker counts and checks sh
 | --- | --- |
 | `crates/engine-kernels` | Rust reference operations, native assembly and target dispatch |
 | `crates/engine-core` | Authoritative game simulation and physics |
-| `crates/engine-runtime` | Course validation, binary interchange, build-time cooking and runtime asset loading |
+| `crates/engine-runtime` | Timed mission rules, course validation, binary interchange, build-time cooking and runtime asset loading |
 | `crates/engine-physics` | Rapier-based 3D rigid-body physics lab |
 | `crates/engine-world` | Native procedural chunk generation, generational entities and tick-ordered streaming jobs |
 | `crates/engine-server` | Native server for multiplayer sessions |

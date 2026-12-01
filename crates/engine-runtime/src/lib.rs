@@ -1,4 +1,6 @@
 //! Shared asset compiler and runtime data for the Plitz engine.
+mod mission;
+pub use mission::{Mission, MissionStatus, MAX_TARGETS};
 mod format;
 pub use format::{Course, Pad, MAX_PADS};
 

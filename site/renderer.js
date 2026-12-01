@@ -1,3 +1,6 @@
+import {makeRelayGate} from './graphics/relay-gate.js';
+import {ChunkStream} from './graphics/chunk-stream.js';
+import {makeRivalLights,rivalDetail} from './graphics/rival-lod.js';
 import {loadPitMarker} from './graphics/prop-mesh.js';
 import {loadSkyImage} from './graphics/sky-image.js';
 import {buildTrack,LENGTH,roadPoint} from './graphics/track.js';
@@ -36,7 +39,9 @@ function camera(f,g,aspect,t) {
 // Only the presentation reads engine snapshots. All progress and driving state comes from Rust.
 export function createRenderer(canvas,engine) {
  if(!engine?.trackCurve||!engine?.trackHeight||!engine?.trackBank)throw Error('Renderer requires the engine track sampler.');
- const track=buildTrack(engine),chunks=new Array(PIECES);
+ const track=buildTrack(engine),distantRival=makeRivalLights();
+ let rivalHistory=new Map();
+ let rivalCounts={full:0,lights:0,culled:0};
  const vehicles=Array.from({length:5},(_,i)=>makeVehicle(i)),plumes=makePlumes(),shadow=makeShadow(),parts=makeSignalParts();
  const particles=Array.from({length:18},()=>({ttl:0,origin:[0,0,0],velocity:[0,0,0]}));
  let previousTick=-1,previousTime=0,nextParticle=0;
@@ -58,10 +63,12 @@ export function createRenderer(canvas,engine) {
      if(p.ttl>0)items.push({mesh:parts.spark,model:{origin:p.origin,x:scale(WORLD.x,.8),y:scale(WORLD.y,.8),z:scale(p.velocity,-.09)}});
    }
  }
- const pitModel=pose(track,30,10.05,-.02);
+ const pitModel=pose(track,30,10.05,-.02),relayMesh=makeRelayGate();
  let pitMesh=null;
  let padList=null,padMesh=new Float32Array();
  let skyImage=null,backend=null,fallbackSurface=null,renderTarget=canvas,disposed=false;
+ const stream=new ChunkStream({count:PIECES,size:CHUNK,capacity:11,
+   load:id=>makeChunk(track,id),release:mesh=>backend.release(mesh)});
  const getGL=()=>canvas.getContext('webgl',{alpha:false,antialias:true,depth:true,stencil:false,preserveDrawingBuffer:false,powerPreference:'high-performance'});
  function software(separate) {
     if(separate && canvas.ownerDocument) {
@@ -105,15 +112,19 @@ export function createRenderer(canvas,engine) {
  function render(g,t=0){
    if(disposed)return;
    const [w,h]=resize(),f=track.frame(g.s),c=camera(f,g,w/h,t),items=[];
-   const cp=Math.floor(f.s/CHUNK);
    const reach=backend.backend==='webgl'?6:3;
-   for(let j=-1;j<=reach;j++){
-     const k=(cp+j+PIECES)%PIECES;
-     if(!chunks[k])chunks[k]=makeChunk(track,k);
-     items.push({mesh:chunks[k],model:WORLD});
-   }
+   for(const mesh of stream.update(f.s,g.speed,reach))items.push({mesh,model:WORLD});
    if(g.pads!==padList){backend.release(padMesh);padList=g.pads;padMesh=makePads(track,padList||[]);}
    items.push({mesh:padMesh,model:WORLD});
+   const target=g.relayTarget;
+   if(target){
+     const ds=(target.s-g.s+LENGTH*1.5)%LENGTH-LENGTH*.5;
+     if(ds> -18&&ds<280){
+       const model=pose(track,target.s,target.lateral,.05);
+       model.x=scale(model.x,Math.max(.45,target.halfWidth));
+       items.push({mesh:relayMesh,model});
+     }
+   }
    const pitDistance=(30-g.s+LENGTH*1.5)%LENGTH-LENGTH*.5;
    if(pitMesh&&pitDistance> -20&&pitDistance<330)items.push({mesh:pitMesh,model:pitModel});
    function ship(s,lateral,vertical,yaw,roll,id,speed){
@@ -136,17 +147,30 @@ export function createRenderer(canvas,engine) {
      }
    }
    effects(g,t,f,items);
+   rivalCounts={full:0,lights:0,culled:0};
+   const nextHistory=new Map();
    for(const r of g.opponents||[]){
      const ds=((r.s-g.s+LENGTH*1.5)%LENGTH)-LENGTH*.5;
-     if(ds< -28||ds>390)continue;
-     ship(r.s,r.lateral,Math.sin(t*2+r.id)*.045,0,0,1+r.id%4,r.speed);
+     // The far proxy only appears over track that this frame actually submits.
+     const beyondRoad=ds>(reach+1)*CHUNK-(f.s%CHUNK);
+     const detail=beyondRoad?'culled':rivalDetail(ds,rivalHistory.get(r.id));
+     rivalCounts[detail]++;
+     nextHistory.set(r.id,detail);
+     if(detail==='lights'){
+       items.push({mesh:distantRival,model:pose(track,r.s,r.lateral,.85)});
+     }else if(detail==='full'){
+       ship(r.s,r.lateral,Math.sin(t*2+r.id)*.045,0,0,1+r.id%4,r.speed);
+     }
    }
+   rivalHistory=nextHistory;
    ship(g.s,g.lateral,g.y||0,g.yaw||0,g.roll||0,0,g.speed);
    backend.render(c,items,w,h);
+   stream.prefetchNext();
  }
  function dispose() {
-   disposed=true;canvas.removeEventListener?.('webglcontextlost',lost);canvas.removeEventListener?.('webglcontextrestored',restored);
+   if(disposed)return;
+   disposed=true;stream.dispose();rivalHistory.clear();canvas.removeEventListener?.('webglcontextlost',lost);canvas.removeEventListener?.('webglcontextrestored',restored);
    backend?.dispose();fallbackSurface?.remove();
  }
- return {render,resize,dispose,assetsReady,trackPoint:track.point,get backend(){return backend.backend;}};
+ return {render,resize,dispose,assetsReady,trackPoint:track.point,get streamingStats(){return {resident:stream.meshes.size,bytes:stream.bytes,queued:stream.pending.length,evictions:stream.evictions};},get diagnostics(){return {stream:stream.stats,rivals:{...rivalCounts}};},get backend(){return backend.backend;}};
 }

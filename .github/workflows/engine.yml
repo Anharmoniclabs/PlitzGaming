@@ -20,6 +20,8 @@ jobs:
         run: rustup toolchain install 1.100.1 --profile minimal
       - name: Test the native runtime and architecture kernels
         run: cargo +1.100.1 test --locked --workspace --release
+      - name: Run standalone engine mission
+        run: cargo +1.100.1 run --locked --release -p engine-runtime --example survey
       - name: Exercise optional assembly dispatch
         run: cargo +1.100.1 test --locked --release --package engine-kernels --features asm-dispatch
       - name: Install SDL2 for the headless presentation fixture
@@ -46,6 +48,8 @@ jobs:
         run: node scripts/build-web.mjs
       - name: Test the freshly rebuilt browser module
         run: node scripts/smoke-web.mjs
+      - name: Check bounded stream residency
+        run: node scripts/check-stream-residency.mjs
       - name: Test the browser adapter, game UI and graphics
         run: node --test tests/*.mjs
       - name: Verify packaged third-party notices

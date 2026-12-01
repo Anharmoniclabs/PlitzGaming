@@ -63,7 +63,7 @@ export async function createEngine({ seed = 1, bytes, storage } = {}) {
 
   function setCourse(input) {
     if (!transfer(input, api.pg_course_replace)) return false;
-    cachedPads = readPads();
+    cachedPads = readPads(); cachedTargets=undefined;
     return true;
   }
 
@@ -93,10 +93,61 @@ export async function createEngine({ seed = 1, bytes, storage } = {}) {
   }
 
   function save() {
-    const size = api.pg_save();
+    const size = api.pg_session_save();
     const ptr = api.pg_transfer_ptr();
     return new Uint8Array(api.memory.buffer, ptr, size).slice();
   }
+
+  const profiles = ['balanced','agile','heavy','custom'];
+  function profile() {
+    const [id,thrust,boostThrust,brake,steering,drag] = Array.from({length:6},(_,i)=>api.pg_profile_value(i));
+    return {id,key:profiles[id],thrust,boostThrust,brake,steering,drag};
+  }
+  function setProfile(spec) {
+    if (spec && typeof spec === 'object') {
+      const fields = [spec.thrust,spec.boostThrust,spec.brake,spec.steering,spec.drag];
+      return fields.every(Number.isFinite) && api.pg_profile_custom(...fields)===1;
+    }
+    const id = typeof spec === 'string' ? profiles.indexOf(spec) : spec;
+    return Number.isInteger(id) && id>=0 && id<=2 && api.pg_profile_set(id)===1;
+  }
+  let cachedTargets;
+  function mission() {
+    const field = i => api.pg_mission_value(i,0);
+    const status = ['idle','active','complete','expired'][field(0)];
+    const index=field(1), total=field(2), deadlineTicks=field(3), spent=field(4);
+    if (!cachedTargets) cachedTargets=Object.freeze(Array.from({length:total},(_,i)=>{
+      const id=api.pg_mission_value(5,i);
+      return cachedPads.find(p=>p.id===id);
+    }));
+    return {status,active:status==='active',index,total,targets:cachedTargets,
+      next:status==='active' ? cachedTargets[index] : null,deadlineTicks,
+      timeLeft:(deadlineTicks-spent)/60,elapsed:spent/60};
+  }
+  function startMission(config) {
+    let ok;
+    if(typeof config==='string') {
+      if(!config.length || config.length>2048) return false;
+      ok=transfer(new TextEncoder().encode(config),api.pg_mission_source);
+    } else {
+      if(config!=null && typeof config!=='object')return false;
+      const ids=config?.targetIds ?? [...cachedPads].sort((a,b)=>a.s-b.s).slice(0,3).map(p=>p.id);
+      const seconds=config?.seconds ?? 95;
+      if(!Array.isArray(ids) || !ids.length || ids.length>16 || !ids.every(id=>Number.isInteger(id)&&id>=0&&id<=0xffffffff)
+         || !Number.isFinite(seconds) || seconds<=0 || seconds>3600) return false;
+      const defaultAsset=config===undefined && ids.length===3 && ids.every((n,i)=>n===i+1);
+      if(defaultAsset) ok=api.pg_mission_source(0)===1;
+      else {
+        const bytes=new Uint8Array(ids.length*4), view=new DataView(bytes.buffer);
+        ids.forEach((id,i)=>view.setUint32(i*4,id,true));
+        ok=transfer(bytes,()=>api.pg_mission_start(ids.length,Math.max(1,Math.round(seconds*60))));
+      }
+    }
+    if(ok)cachedTargets=undefined;
+    return ok;
+  }
+  function clearMission(){api.pg_mission_clear();cachedTargets=undefined;}
+  function restore(input){const ok=transfer(input,api.pg_session_restore);if(ok)cachedTargets=undefined;return ok;}
 
   function snapshot() {
     const ptr = api.pg_snapshot_ptr();
@@ -118,9 +169,9 @@ export async function createEngine({ seed = 1, bytes, storage } = {}) {
 
   return {
     step(throttle, steer, brake, boost) { api.pg_step(throttle, steer, brake, boost ? 1 : 0); },
-    reset(seed = 1) { api.pg_reset(seed >>> 0); },
+    reset(seed = 1) { api.pg_reset(seed >>> 0); cachedTargets=undefined; },
     setPaused(paused) { api.pg_pause(paused ? 1 : 0); },
-    snapshot, save, restore: input => transfer(input, api.pg_restore), setCourse, describeEvent, setRules, rigPose,
+    snapshot, save, restore, profile, setProfile, mission, startMission, clearMission, setCourse, describeEvent, setRules, rigPose,
     pads: () => cachedPads,
     trackCurve: api.pg_track_curve,
     trackHeight: api.pg_track_height,

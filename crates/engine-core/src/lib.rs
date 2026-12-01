@@ -3,9 +3,10 @@
 //! The host supplies normalized controls once per tick. Coordinates and velocities
 //! use meters and seconds. Display cadence, GPU resources and wall-clock time do
 //! not enter the simulation.
-#![no_std]
 
 mod save;
+mod session;
+pub use session::{Handling, Mission, MissionStatus, CUSTOM_PROFILE, MAX_TARGETS, SESSION_MAX};
 mod track;
 pub use save::{SaveError, SAVE_BYTES};
 use track::separation;
@@ -75,6 +76,8 @@ struct Rival {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Game {
     pub course: engine_runtime::Course,
+    handling: Handling,
+    mission: Mission,
     seed: u32,
     ticks: u32,
     lap_start: u32,
@@ -139,6 +142,8 @@ impl Game {
         });
         Self {
             course: engine_runtime::Course::meridian(),
+            handling: Handling::preset(0).expect("balanced preset"),
+            mission: Mission::default(),
             seed,
             ticks: 0,
             lap_start: 0,
@@ -188,6 +193,7 @@ impl Game {
         let brake = finite_axis(brake, 0.0, 1.0);
         let curve = track_curve(self.distance);
         self.update_drive(throttle, brake, boost, curve);
+        let lateral_before = self.lateral;
         self.update_handling(steer, curve);
         let old_distance = self.distance;
         let prev_lap = (old_distance / TRACK_LENGTH) as u32;
@@ -199,6 +205,7 @@ impl Game {
             self.charge = (self.charge + recharge).min(1.0);
             self.events |= RECHARGE;
         }
+        self.step_mission(old_distance, self.distance, lateral_before);
         self.update_rivals();
         self.resolve_rivals();
         if (self.distance / TRACK_LENGTH) as u32 != prev_lap {
@@ -212,6 +219,9 @@ impl Game {
         if self.distance >= FINISH_DISTANCE {
             self.events |= FINISH;
             self.phase = 2;
+            if self.mission.status == MissionStatus::Active {
+                self.mission.status = MissionStatus::Expired;
+            }
             self.boosting = false;
         }
     }
@@ -235,19 +245,28 @@ impl Game {
             self.charge = (self.charge + 0.05 * DT).min(1.0);
         }
         let slope = (track_height(self.distance + 1.0) - track_height(self.distance - 1.0)) * 0.5;
-        let boost_thrust = if powered { 19.0 } else { 0.0 };
-        let drag = 0.0036 * self.speed * self.speed + 1.15;
+        let boost_thrust = if powered {
+            self.handling.boost_thrust
+        } else {
+            0.0
+        };
+        let drag = self.handling.drag * self.speed * self.speed + 1.15;
         let scrub = curve.abs() * self.speed * self.lateral_speed.abs() * 0.10;
-        let acceleration =
-            throttle * 26.0 + boost_thrust - drag - scrub - brake * 49.0 - slope * 9.81;
+        let acceleration = throttle * self.handling.thrust + boost_thrust
+            - drag
+            - scrub
+            - brake * self.handling.brake
+            - slope * 9.81;
         self.speed = (self.speed + acceleration * DT).clamp(0.0, 116.0);
     }
 
     fn update_handling(&mut self, input: f32, curve: f32) {
         self.steer = mix(self.steer, input, 0.15);
         let speed_ratio = (self.speed / 48.0).min(1.0);
-        let target_lateral_speed =
-            self.steer * (6.0 + 13.0 * speed_ratio) * (self.speed / 7.0).min(1.0);
+        let target_lateral_speed = self.steer
+            * self.handling.steering
+            * (6.0 + 13.0 * speed_ratio)
+            * (self.speed / 7.0).min(1.0);
         let outward = -curve * self.speed * self.speed * 0.27;
         self.lateral_speed += ((target_lateral_speed - self.lateral_speed) * 3.4 + outward) * DT;
         self.lateral += self.lateral_speed * DT;
@@ -399,7 +418,5 @@ impl Game {
     }
 }
 
-#[cfg(test)]
-extern crate std;
 #[cfg(test)]
 mod tests;

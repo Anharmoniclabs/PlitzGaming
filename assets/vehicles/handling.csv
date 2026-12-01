@@ -1,0 +1,4 @@
+# id,thrust,boost_thrust,brake,steering_multiplier,quadratic_drag
+0,26,19,49,1,0.0036
+1,24,17,56,1.28,0.0038
+2,30,24,46,0.80,0.0040

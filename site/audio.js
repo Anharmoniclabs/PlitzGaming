@@ -1,12 +1,16 @@
+import { AdaptiveMusic, musicIntensity } from './music.js';
+
 // The engine owns motion and impacts. The audio graph follows its committed snapshot.
 export class RaceAudio {
   constructor() {
     this.enabled = false;
+    this.musicEnabled = true;
     this.context = null;
   }
   async toggle() {
     if (this.enabled) {
       this.enabled = false;
+      this.score?.stop();
       if (this.context) this.master.gain.setTargetAtTime(0, this.context.currentTime, .03);
       return false;
     }
@@ -18,6 +22,7 @@ export class RaceAudio {
       this.master = ctx.createGain();
       this.master.gain.value = 0;
       this.master.connect(ctx.destination);
+      this.score = new AdaptiveMusic(ctx,this.master);
       const filter = ctx.createBiquadFilter();
       filter.type = 'lowpass';
       filter.frequency.value = 370;
@@ -47,9 +52,10 @@ export class RaceAudio {
     this.master.gain.setTargetAtTime(.55, this.context.currentTime, .05);
     return true;
   }
-  update(snapshot, racing, throttle) {
+  update(snapshot, racing, throttle, boosting = false, urgent = false) {
     if (!this.enabled) return;
     const t = this.context.currentTime;
+    this.score.update(this.musicEnabled && racing,musicIntensity(snapshot.speed,boosting,urgent));
     this.motor.frequency.setTargetAtTime(33 + snapshot.speed * 1.3 + 8 * throttle, t, .09);
     this.gain.gain.setTargetAtTime(racing ? .024 + Math.min(.055, snapshot.speed * .00045) : 0, t, .07);
     for (let i = 0; i < this.rivals.length; i++) {

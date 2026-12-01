@@ -17,7 +17,7 @@ pub enum SaveError {
     InvalidState,
 }
 
-fn checksum(bytes: &[u8]) -> u32 {
+pub(crate) fn checksum(bytes: &[u8]) -> u32 {
     bytes.iter().fold(0x811c_9dc5u32, |acc, byte| {
         (acc ^ u32::from(*byte)).wrapping_mul(16_777_619)
     })

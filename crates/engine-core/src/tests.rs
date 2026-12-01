@@ -212,3 +212,84 @@ fn invalid_analog_input_is_neutral() {
     }
     assert_eq!(faulty, neutral);
 }
+
+#[test]
+fn profile_tuning_is_validated_and_changes_motion() {
+    let mut fast = Game::new(4);
+    let mut slow = fast.clone();
+    assert!(fast.set_profile(Handling::preset(2).unwrap()));
+    assert!(slow.set_profile(Handling::preset(1).unwrap()));
+    for _ in 0..60 {
+        fast.step(1.0, 0.0, 0.0, false);
+        slow.step(1.0, 0.0, 0.0, false);
+    }
+    assert!(fast.speed > slow.speed);
+    let mut bad = fast.profile();
+    bad.thrust = f32::NAN;
+    assert!(!fast.set_profile(bad));
+    assert_eq!(fast.profile().id, 2);
+    let mut imposter = fast.profile();
+    imposter.thrust += 1.0;
+    assert!(!fast.set_profile(imposter));
+}
+
+#[test]
+fn session_restores_mid_mission_checked_course_and_old_race_save() {
+    let mut g = Game::new(999);
+    g.set_profile(Handling::preset(2).unwrap());
+    let next = g.course.pads[0];
+    assert!(g.start_mission(&[next.id, g.course.pads[1].id], 500));
+    g.distance = next.s - 0.3;
+    g.lateral = next.lateral;
+    g.speed = 70.0;
+    g.step(1.0, 0.0, 0.0, false);
+    assert_eq!(g.mission().progress, 1);
+    g.set_paused(true);
+    let saved = g.save_session();
+    g.step(1.0, -1.0, 1.0, true);
+    let mut fresh = Game::new(77);
+    fresh.restore_session(&saved).unwrap();
+    assert_eq!(fresh, g);
+    let legacy = g.save_bytes();
+    fresh.restore_session(&legacy).unwrap();
+    assert_eq!(fresh.mission().status, MissionStatus::Idle);
+    assert_eq!(fresh.profile().id, 0);
+    let before = fresh.clone();
+    let mut bad = saved.clone();
+    let count = 4 + SAVE_BYTES + 11 * 4;
+    bad[count..count + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    let end = bad.len() - 4;
+    let sum = super::save::checksum(&bad[..end]);
+    bad[end..].copy_from_slice(&sum.to_le_bytes());
+    assert!(fresh.restore_session(&bad).is_err());
+    assert_eq!(fresh, before);
+}
+
+#[test]
+fn crossing_multiple_mission_triggers_in_one_tick_uses_physical_order() {
+    let mut g = Game::new(3);
+    g.course.pads = std::vec![
+        engine_runtime::Pad {
+            id: 17,
+            s: 201.0,
+            lateral: 0.0,
+            half_width: 2.0,
+            charge: 0.2
+        },
+        engine_runtime::Pad {
+            id: 88,
+            s: 200.5,
+            lateral: 0.0,
+            half_width: 2.0,
+            charge: 0.2
+        }
+    ];
+    assert!(g.start_mission(&[17, 88], 20));
+    g.distance = 200.0;
+    g.speed = 78.0;
+    g.step(1.0, 0.0, 0.0, false);
+    assert_eq!(g.mission().progress, 1);
+    let valid = g.clone();
+    assert!(!g.start_mission(&[9999], 20));
+    assert_eq!(g, valid);
+}

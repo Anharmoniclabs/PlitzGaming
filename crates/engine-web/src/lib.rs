@@ -5,6 +5,7 @@ mod animation;
 mod nav_host;
 mod physics_lab;
 mod script_host;
+mod session_host;
 
 use engine_core::{Game, Snapshot, OPPONENT_COUNT, SAVE_BYTES};
 use engine_runtime::Course;

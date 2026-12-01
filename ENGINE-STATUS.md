@@ -14,6 +14,16 @@ The first release powers **Slipstream — Meridian Run**, a three-lap hover race
 | Tools and scripts | Static glTF/GLB prop cooker, authored trackside pit marker, course cooker, track workshop with undo/redo and pack import/export, bounded event rules with atomic live replacement | The marker recooks to the shipped bytes from its embedded glTF asset. An editor-authored course is accepted by the Rust decoder and preserved on reset. Invalid packs and rules retain the last valid state. |
 | Online | Native UDP time-trial server, controllable clients, fixed-time authority and shared snapshots, prediction and reconciliation | Two real UDP clients exercised the v2 protocol with simulated 100 ms RTT, jitter and 5% packet loss. Both recovered exact authoritative state after the impairment cleared. The hosted game runs a local single-player simulation. |
 
+## Reusable systems exercised in this revision
+
+| System | Engine interface and measured behavior |
+| --- | --- |
+| Timed objectives | `engine_runtime::Mission` consumes ordered trigger IDs each simulation tick. Two independent consumers load the same versioned mission format. The headless survey completes three beacons in six ticks, and the race adapter feeds swept vehicle crossings to the runtime. |
+| Renderer residency | The browser renderer prioritizes visible chunks, prefetches ahead of motion and releases evicted buffers. A three-lap sweep at 116 m/s retained at most 11 of 36 track chunks. Peak CPU mesh arrays occupied 1,578,456 bytes, compared with 4,981,152 bytes for the entire track. The sweep recorded eight cold visible loads, zero subsequent visible misses and 107 evictions. F3 displays live residency. These figures measure track arrays only. |
+| Model detail | Rivals switch between full meshes, distant lights and culling. Separate distance thresholds for entering and leaving a detail level reduce flicker. Renderer tests cross lap seams and verify draw and release calls. |
+| Vehicle tuning and persistence | Five physical handling parameters configure the hovercraft controller. Session saves restore profile, objective order, elapsed ticks and progression. The loader also accepts the original race format. |
+| Adaptive audio | An intensity-driven Web Audio transport schedules the original score in sync. The test consumer derives intensity from vehicle speed, boost and mission urgency. |
+
 ## Release acceptance
 
 Run the following from the repository root using the pinned Rust toolchain with the wasm32-unknown-unknown target and Node 22 or newer.
@@ -26,13 +36,15 @@ node --test tests/*.mjs
 node scripts/smoke-web.mjs
 node scripts/check-replay-parity.mjs
 node scripts/check-physics-lab.mjs
+node scripts/check-stream-residency.mjs
+cargo run --locked --release -p engine-runtime --example survey
 python scripts/third-party-notices.py --check
 ```
 
-The recorded parity fixture used seed 237 and changing input for 10,000 ticks. The 1,760,000 concatenated bytes from Linux x86-64 release and WebAssembly produced SHA-256 `4bab4dbbf65b4400ce5136100910510dd7e46091244e6c47079bc809ce1c8cf6`. The Linux offscreen native presentation test used Mesa llvmpipe. The backend is software. The benchmark led to optimized Rust as the default visibility path and explicit opt-in for AVX2 assembly.
+The recorded parity fixture used seed 237 and changing input for 10,000 ticks. The 2,320,000 concatenated version-2 session bytes from Linux x86-64 release and WebAssembly produced SHA-256 `27562ad3dc0554ef3d6fc170c0d357ec42af44acda47f544487ac2b7d8f73f94`. The Linux offscreen native presentation test used Mesa llvmpipe. The backend is software. The benchmark led to optimized Rust as the default visibility path and explicit opt-in for AVX2 assembly.
 
 ## Continuing from this revision
 
 Start from the commit containing this file and its Cargo.lock. Recheck the acceptance commands, record the actual adapter, device and build, and link new evidence to the tested commit. For a failed change, retain its input/seed and last passing scene. Keep the compiled site/engine.wasm in sync with Rust changes.
 
-The next hardware gate is a real Windows PC and the NVS 510 running the native probe and race. The browser and SDL player use different presentation backends. Advanced renderer work includes GPU occlusion/LOD, deferred lighting and ray tracing. Full humanoid skeletal skinning/IK, soft-body gameplay, a general-purpose 3D scene editor, console/mobile-native packages and internet matchmaking are later milestones. The procedural city runtime and the racing circuit are separate scenes.
+The next hardware gate is a real Windows PC and the NVS 510 running the native probe and race. The browser and SDL player use different presentation backends. Advanced renderer work includes GPU occlusion and general scene LOD, deferred lighting and ray tracing. Full humanoid skeletal skinning/IK, soft-body gameplay, a general-purpose 3D scene editor, console/mobile-native packages and internet matchmaking are later milestones. The procedural city runtime and the racing circuit are separate scenes.

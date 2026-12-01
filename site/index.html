@@ -40,12 +40,14 @@
     <section id="brief" aria-labelledby="game-title">
       <div class="discipline"><i></i><span data-msg="Anti-gravity racing">Anti-gravity racing</span></div>
       <h1 id="game-title">SLIPSTREAM</h1>
-      <p data-msg="Race four rivals through the sweeping turns of Meridian Run.">Race four rivals through the sweeping turns of Meridian Run.</p>
+      <p id="brief-copy" data-msg="Race four rivals through the sweeping turns of Meridian Run.">Race four rivals through the sweeping turns of Meridian Run.</p>
+      <div class="loadout"><label><span data-msg="Event">Event</span><select id="mode"><option value="race" data-msg="Circuit race">Circuit race</option><option value="relay">Midnight Relay</option></select></label><label><span data-msg="Handling">Handling</span><select id="profile"><option value="0" data-msg="Balanced">Balanced</option><option value="1" data-msg="Agile">Agile</option><option value="2" data-msg="Heavy">Heavy</option></select></label></div>
       <div class="launch-row"><button type="button" class="primary launch" id="start" disabled><svg><use href="#i-play"/></svg><span id="start-label" data-msg="Loading engine">Loading engine</span><kbd>ENTER</kbd></button><a class="workshop-link" href="./workshop.html" data-msg="Track workshop">Track workshop</a></div><button type="button" id="load-save" class="text-action" hidden data-msg="Resume saved race">Resume saved race</button>
     </section>
 
     <section class="hud" id="hud" aria-label="Race instrumentation" data-aria="Race instrumentation" hidden>
-      <div class="hud-top"><div class="hud-panel"><span class="label" data-msg="Position">Position</span><strong><span id="place">5</span><small> / 5</small></strong></div><div class="hud-panel"><span class="label" data-msg="Lap">Lap</span><strong><span id="lap">1</span><small> / 3</small></strong></div><div class="timer"><span class="label" data-msg="Race time">Race time</span><strong id="time">0:00.00</strong></div></div>
+      <div class="hud-top"><div class="hud-panel" id="position-panel"><span class="label" data-msg="Position">Position</span><strong><span id="place">5</span><small> / 5</small></strong></div><div class="hud-panel"><span class="label" id="goal-label" data-msg="Lap">Lap</span><strong><span id="lap">1</span><small id="goal-total"> / 3</small></strong></div><div class="timer"><span class="label" id="timer-label" data-msg="Race time">Race time</span><strong id="time">0:00.00</strong></div></div>
+      <div class="relay-target" id="relay-target" hidden></div>
       <div class="lap-track" aria-label="Lap progress" data-aria="Lap progress"><i id="lap-progress"></i></div>
       <div id="race-notice" class="race-notice" hidden></div><div class="instruments"><div class="velocity"><strong id="speed">000</strong><span>KM/H</span></div><div class="reserve"><span data-msg="BOOST">BOOST</span><div id="boost-meter" role="meter" aria-label="Boost reserve" data-aria="Boost reserve" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i id="boost-fill"></i></div></div></div>
     </section>
@@ -80,6 +82,7 @@
       <div><dt data-msg="Pause">Pause</dt><dd><kbd>ESC</kbd> / <kbd>P</kbd></dd></div>
     </dl>
     <p data-msg="On touchscreens, hold GAS and use the steering buttons. On a standard gamepad, steer with the left stick, accelerate with RT, brake with LT, and hold A to boost.">On touchscreens, hold GAS and use the steering buttons. On a standard gamepad, steer with the left stick, accelerate with RT, brake with LT, and hold A to boost.</p>
+    <label class="language-field"><span data-msg="Adaptive music">Adaptive music</span><input type="checkbox" id="music-on" checked></label>
     <label class="language-field"><span data-msg="Language">Language</span><select id="language"><option value="en" lang="en">English</option><option value="es" lang="es">Español</option></select></label>
   </dialog>
   <div id="announcement" role="status" aria-live="polite" class="sr-only"></div>

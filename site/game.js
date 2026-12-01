@@ -18,6 +18,9 @@ let engine, renderer, latest, previous;
 let view = 'menu';
 let countdown = 0, lastCount = 0, goUntil = 0, now = 0, lastFrame, accumulator = 0, noticeUntil = 0;
 let previousBest = null;
+let mode = 'race', profileId = 0, mission = null;
+audio.musicEnabled = read('plitz.music') !== 'off';
+$('music-on').checked = audio.musicEnabled;
 let noticePriority = -1;
 let displayedEvents = 0;
 let helpFromRace = false;
@@ -41,6 +44,38 @@ function notice(text, duration, priority) {
   elements['race-notice'].hidden = !text;
   noticeUntil = now + duration;
   if (text) announce(text);
+}
+function setRecordCategory() {
+  const course = JSON.stringify(latest.pads || []);
+  const profile = engine.profile().key;
+  // Preserve records from the original circuit with balanced handling.
+  bestKey = mode === 'race' && profile === 'balanced' ? BEST_KEY + ':' + course
+    : [BEST_KEY,mode,profile,course,mission?.targets.map(t => t.id).join('-') || ''].join(':');
+  const prior = Number(read(bestKey));
+  previousBest = Number.isFinite(prior) && prior > 0 ? prior : null;
+}
+function syncModeLabels() {
+  const relay = mode === 'relay';
+  const valid = !relay || latest?.pads?.length >= 3;
+  $('mode').value = mode; $('profile').value = String(profileId);
+  $('brief-copy').textContent = t(relay
+    ? (valid ? 'Cross three marked recharge gates in order before the 95-second timer runs out.' : 'Add at least three recharge pads in the workshop to play Midnight Relay.')
+    : 'Race four rivals through the sweeping turns of Meridian Run.');
+  $('start-label').textContent = t(relay ? 'Start relay' : 'Start race');
+  elements.start.disabled = !valid;
+  $('position-panel').hidden = relay;
+  $('goal-label').textContent = t(relay ? 'Gates' : 'Lap');
+  $('timer-label').textContent = t(relay ? 'Time left' : 'Race time');
+  $('relay-target').hidden = !relay;
+}
+function finishCopy() {
+  const relay = mode === 'relay', expired = relay && mission.status !== 'complete';
+  elements['state-title'].textContent = t(relay ? (expired ? 'Time expired' : 'Relay complete') : (latest.place === 1 ? 'First place!' : 'Race complete'));
+  const raceTime = relay ? mission.elapsed : latest.time;
+  const result = relay ? t('Gates') + ' ' + mission.index + ' / ' + mission.total : t('Position') + ' ' + latest.place + ' ' + t('of') + ' 5';
+  elements['state-detail'].textContent = result + '  ·  ' + clock(raceTime)
+    + (previousBest === null || expired ? '' : '\n' + t(finishWasRecord ? 'New personal best' : 'Personal best') + '  ' + clock(previousBest));
+  elements.continue.querySelector('span').textContent = t(relay ? 'Retry relay' : 'Race again');
 }
 function transition(next, focus = true) {
   view = next;
@@ -67,7 +102,7 @@ function transition(next, focus = true) {
   if (next === 'paused') {
     engine.setPaused(true);
     elements['state-title'].textContent = t('Race paused');
-    elements['state-detail'].textContent = t('Lap') + ' ' + latest.lap + ' ' + t('of') + ' 3  ·  ' + clock(latest.time);
+    elements['state-detail'].textContent = mode === 'relay' ? t('Gates') + ' ' + mission.index + ' / ' + mission.total + '  ·  ' + clock(mission.timeLeft) : t('Lap') + ' ' + latest.lap + ' ' + t('of') + ' 3  ·  ' + clock(latest.time);
     elements.continue.querySelector('span').textContent = t('Resume race');
     elements.restart.hidden = false;
     elements['save-race'].hidden = false;
@@ -75,17 +110,15 @@ function transition(next, focus = true) {
     if (focus) elements.continue.focus({preventScroll:true});
     announce(t('Race paused.'));
   } else if (next === 'finish') {
-    const raceTime = latest.time;
-    const record = previousBest === null || raceTime < previousBest;
-    if (record && write(bestKey, String(raceTime))) previousBest = raceTime;
-    finishWasRecord = record;
+    const raceTime = mode === 'relay' ? mission.elapsed : latest.time;
+    const successful = mode !== 'relay' || mission.status === 'complete';
+    finishWasRecord = successful && (previousBest === null || raceTime < previousBest);
+    if (finishWasRecord && write(bestKey, String(raceTime))) previousBest = raceTime;
     remove(SAVE_KEY);
-    elements['state-title'].textContent = t(latest.place === 1 ? 'First place!' : 'Race complete');
-    elements['state-detail'].textContent = t('Position') + ' ' + latest.place + ' ' + t('of') + ' 5  ·  ' + clock(raceTime) + (previousBest === null ? '' : '\n' + t(record ? 'New personal best' : 'Personal best') + '  ' + clock(previousBest));
-    elements.continue.querySelector('span').textContent = t('Race again');
+    finishCopy();
     elements.restart.hidden = true;
     elements['save-race'].hidden = true;
-    audio.cue('finish'); announce(elements['state-title'].textContent + '. ' + elements['state-detail'].textContent);
+    audio.cue(successful ? 'finish' : 'impact'); announce(elements['state-title'].textContent + '. ' + elements['state-detail'].textContent);
     if (focus) elements.continue.focus({preventScroll:true});
   } else if (next === 'menu' && focus) {
     elements.start.focus({preventScroll:true});
@@ -93,7 +126,16 @@ function transition(next, focus = true) {
 }
 function startRace() {
   if (!engine || !renderer || elements.controls.open) return;
-  engine.reset(seed); latest = engine.snapshot();
+  engine.reset(seed);
+  engine.setProfile(profileId);
+  if (mode === 'relay') {
+    engine.startMission();
+    mission = engine.mission();
+    if (mission.status !== 'active') return;
+  } else {
+    engine.clearMission(); mission = null;
+  }
+  latest = engine.snapshot(); setRecordCategory(); syncModeLabels();
   countdown = 3; lastCount = 3; goUntil = 0; noticeUntil = 0; noticePriority = -1;
   elements.digit.textContent = '3';
   elements.count.querySelector('small').textContent = t('Starting grid');
@@ -105,7 +147,7 @@ function resume() {
   elements.pause.focus({preventScroll:true});
 }
 function menu() {
-  engine.reset(seed); latest = engine.snapshot(); transition('menu');
+  engine.reset(seed); latest = engine.snapshot(); mission = null; syncModeLabels(); transition('menu');
 }
 function saveRace() {
   if (view !== 'paused') return;
@@ -129,6 +171,11 @@ function loadRace() {
     return;
   }
   latest = engine.snapshot();
+  mission = engine.mission();
+  mode = mission.status === 'idle' ? 'race' : 'relay';
+  if (mode === 'race') mission = null;
+  profileId = engine.profile().id;
+  setRecordCategory(); syncModeLabels();
   transition('paused');
 }
 function shortcut(code,target) {
@@ -147,7 +194,7 @@ function shortcut(code,target) {
     else return false;
     return true;
   }
-  if (code === 'Enter' && view === 'menu' && !target?.closest?.('button,a,dialog')) {
+  if (code === 'Enter' && view === 'menu' && !target?.closest?.('button,a,dialog,select,input,label')) {
     startRace();return true;
   }
   return false;
@@ -169,9 +216,16 @@ function drawMap() {
 }
 function instrument(s) {
   elements.place.textContent = s.place;
-  elements.lap.textContent = s.lap;
+  elements.lap.textContent = mission ? mission.index : s.lap;
+  $('goal-total').textContent = ' / ' + (mission ? mission.total : 3);
+  if (mission?.next) {
+    const meters = Math.round(((mission.next.s - s.s) % 3600 + 3600) % 3600);
+    const lane = mission.next.lateral < -1 ? t('Left lane') : mission.next.lateral > 1 ? t('Right lane') : t('Center lane');
+    $('relay-target').textContent = t('Next gate') + '  ' + meters + ' m  ·  ' + lane;
+  } else if (mode === 'relay') $('relay-target').textContent = '';
+
   elements.speed.textContent = String(Math.round(s.speed * 3.6)).padStart(3,'0');
-  elements.time.textContent = clock(s.time);
+  elements.time.textContent = clock(mission ? mission.timeLeft : s.time);
   const boost = Math.min(1,Math.max(0,s.boost));
   elements['boost-fill'].style.transform = 'scaleX(' + boost + ')';
   elements['boost-meter'].setAttribute('aria-valuenow',String(Math.round(boost * 100)));
@@ -180,7 +234,7 @@ function instrument(s) {
 const cueNames = {eventImpact:'impact', eventLap:'lap', eventBoost:'boost', eventRecharge:'recharge'};
 const cueMessages = {eventImpact:'Barrier contact', eventBoost:'Boost engaged', eventRecharge:'Boost recharged'};
 function handleEvents(s) {
-  if (s.finished) { transition('finish'); return; }
+  if (s.finished || (mission && mission.status !== 'active')) { transition('finish'); return; }
   if (!s.events) return;
   const scripted = engine.describeEvent(s.events);
   if (!scripted) return;
@@ -191,11 +245,11 @@ function handleEvents(s) {
   if (message) notice(message, duration, priority);
 }
 function displaySnapshot() {
-  if (view !== 'race' || !previous) return {...latest, view};
+  if (view !== 'race' || !previous) return {...latest, view, relayTarget:mission?.next || null};
   const alpha = Math.max(0, Math.min(1, accumulator / dt));
   const mix = (a,b) => a + (b - a) * alpha;
   const wrap = d => ((d % 3600) + 3600) % 3600;
-  const display = {...latest, view, events:displayedEvents, s:wrap(mix(previous.distance,latest.distance))};
+  const display = {...latest, view, relayTarget:mission?.next || null, events:displayedEvents, s:wrap(mix(previous.distance,latest.distance))};
   for (const key of ['lateral','speed','roll','yaw','y','steer']) display[key] = mix(previous[key],latest[key]);
   display.opponents = latest.opponents.map((r,i) => {
     const old = previous.opponents[i];
@@ -232,16 +286,28 @@ function frame(stamp) {
       previous = latest;
       engine.step(action.throttle,action.steer,action.brake,action.boost);
       latest = engine.snapshot();
+      if (mission) {
+        const priorIndex = mission.index;
+        mission = engine.mission();
+        if (mission.index > priorIndex && mission.status === 'active') notice(t('Gate cleared'),1.25,90);
+      }
       displayedEvents |= latest.events;
       handleEvents(latest);
     }
   }
   renderer.render(displaySnapshot(), reducedMotion && view === 'menu' ? 0 : now);
   if (view !== 'menu') instrument(latest);
-  audio.update(latest, view === 'race', action.throttle);
+  audio.update(latest, view === 'race', action.throttle, action.boost && latest.boost > 0, !!mission && mission.timeLeft < 25);
   diagnostics.end(stamp, workStart, latest.ticks, renderer);
   requestAnimationFrame(frame);
 }
+$('mode').addEventListener('change',e => { mode = e.target.value === 'relay' ? 'relay' : 'race'; syncModeLabels(); });
+$('profile').addEventListener('change',e => { profileId = Math.max(0,Math.min(2,Number(e.target.value) || 0)); syncModeLabels(); });
+$('music-on').addEventListener('change',e => {
+  audio.musicEnabled = e.target.checked;
+  write('plitz.music',audio.musicEnabled ? 'on' : 'off');
+  if (!audio.musicEnabled) audio.score?.stop();
+});
 elements.start.addEventListener('click',startRace);
 elements.pause.addEventListener('click',() => { if (view === 'race') transition('paused'); });
 elements.continue.addEventListener('click',() => view === 'finish' ? startRace() : resume());
@@ -288,13 +354,9 @@ $('language').addEventListener('change', e => {
   setLanguage(e.target.value);
   $('audio-label').textContent = t(audio.enabled ? 'Sound on' : 'Sound off');
   $('audio').setAttribute('aria-label', t(audio.enabled ? 'Mute sound' : 'Enable sound'));
-  if (engine && renderer) $('start-label').textContent = t('Start race');
+  if (engine && renderer) syncModeLabels();
   if (view === 'paused') transition('paused',false);
-  if (view === 'finish') {
-    elements['state-title'].textContent = t(latest.place === 1 ? 'First place!' : 'Race complete');
-    elements['state-detail'].textContent = t('Position') + ' ' + latest.place + ' ' + t('of') + ' 5  ·  ' + clock(latest.time) + (previousBest === null ? '' : '\n' + t(finishWasRecord ? 'New personal best' : 'Personal best') + '  ' + clock(previousBest));
-    elements.continue.querySelector('span').textContent = t('Race again');
-  }
+  if (view === 'finish') finishCopy();
 });
 async function boot() {
   try {
@@ -302,11 +364,7 @@ async function boot() {
     engine.reset(seed); latest = engine.snapshot();
     renderer = createRenderer($('world'),engine);
     drawMap();
-    bestKey = BEST_KEY + ':' + JSON.stringify(latest.pads || []);
-    const storedBest = Number(read(bestKey));
-    previousBest = Number.isFinite(storedBest) && storedBest > 0 ? storedBest : null;
-    $('start-label').textContent = t('Start race');
-    elements.start.disabled = false;
+    setRecordCategory(); syncModeLabels();
     transition('menu',false);
     requestAnimationFrame(frame);
   } catch (error) {
