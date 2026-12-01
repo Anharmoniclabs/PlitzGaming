@@ -1,0 +1,58 @@
+name: Engine
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Test the native runtime and architecture kernels
+        run: cargo +1.100.1 test --locked --workspace --release
+      - name: Exercise optional assembly dispatch
+        run: cargo +1.100.1 test --locked --release --package engine-kernels --features asm-dispatch
+      - name: Install SDL2 for the headless presentation fixture
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libsdl2-2.0-0
+      - name: Present and read back the SDL dummy surface
+        if: runner.os == 'Linux'
+        run: cargo +1.100.1 run --locked --release --package engine-platform -- --probe --dummy
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test the checked-in browser module
+        run: node scripts/smoke-web.mjs
+      - name: Install Rust with WebAssembly support
+        run: rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
+      - name: Compile the browser engine
+        env:
+          RUSTUP_TOOLCHAIN: 1.100.1
+        run: node scripts/build-web.mjs
+      - name: Test the freshly rebuilt browser module
+        run: node scripts/smoke-web.mjs
+      - name: Test the browser adapter, game UI and graphics
+        run: node --test tests/*.mjs
+      - name: Verify packaged third-party notices
+        run: python scripts/third-party-notices.py --check
+      - name: Compare native and WebAssembly replay bytes
+        env:
+          RUSTUP_TOOLCHAIN: 1.100.1
+        run: node scripts/check-replay-parity.mjs
+      - name: Exercise the browser rigid-body lab
+        run: node scripts/check-physics-lab.mjs

@@ -1,0 +1,111 @@
+# PlitzGaming
+
+[Play Slipstream on ChatGPT Sites](https://plitz-slipstream.tamoencherchatv.chatgpt.site) · [Engine checkpoint](ENGINE-STATUS.md)
+
+![Meridian Run starting grid rendered by PlitzGaming](docs/slipstream-grid.webp)
+
+PlitzGaming is a Rust game engine and **Slipstream**, a three-lap hovercraft racer. Race four AI pilots around Meridian Run. Rust advances the vehicles at 60 fixed ticks per second. The browser uses that same simulation compiled to WebAssembly and draws its state with a WebGL renderer and a Canvas fallback.
+
+## Play locally
+
+Use Python 3 to serve the game from the repository root.
+
+```sh
+python3 -m http.server 8080 --directory site
+```
+
+Open [localhost:8080](http://localhost:8080). Press Enter to start. Use W to accelerate, A/D to steer, S to brake, Space to boost and Esc to pause. The browser player also exposes gamepad and touch controls. Press F3 or open `/?profile=1` to inspect frame timings during play.
+
+## Build and test
+
+Install Rust 1.100.1 with rustup, Node.js 22 or newer, and the WebAssembly standard library. From the repository root, run these commands.
+
+```sh
+rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
+cargo test --locked --workspace --release
+node scripts/build-web.mjs
+node scripts/smoke-web.mjs
+node --test tests/*.mjs
+node scripts/check-physics-lab.mjs
+node scripts/check-replay-parity.mjs
+```
+
+Optimized Rust is the default visibility-mask implementation. On x86-64, the `asm-dispatch` feature selects the hand-written AVX2 kernel for batches of four or more words on capable CPUs. Slipstream’s four rivals fit in one mask word. WebAssembly uses the portable Rust path.
+
+To compare warm-buffer timings on an AVX2-capable Linux machine, run the command below. Both implementations compile for the same x86-64-v3 target. The benchmark checks output parity and reports the median of nine interleaved samples.
+
+```sh
+RUSTFLAGS="-C target-cpu=x86-64-v3" cargo run --locked --release -p engine-kernels --features asm-dispatch --example visibility_bench
+```
+
+The workspace pins Rust 1.100.1 in `rust-toolchain.toml`. The build script compiles the same Rust engine used in the native tests and writes the browser module to `site/engine.wasm`. It respects `CARGO` and `CARGO_TARGET_DIR`. Rebuild after changing the Rust code.
+
+## Edit or cook a course
+
+Open **Track workshop** from the race menu to move, add or remove recharge pads, undo an edit, and test the resulting layout. The workshop can also export and import binary course packs.
+
+Edit `assets/course/meridian.course` and rebuild the browser module to embed the revised boost pads. To export a separate pack, choose a new output path.
+
+```sh
+cargo run --locked --release -p engine-runtime --bin coursec -- assets/course/meridian.course meridian.pack
+```
+
+The **Route planner** draws a generated city block and computes bounded A* paths in Rust. Toggle a street closure or move a waypoint to see the path change.
+
+Open **Physics lab** from the workshop to explore a separate 3D rigid-body scene. Spawn objects, change gravity, and click a body to apply an impulse. The lab uses Rapier 3D inside the same WebAssembly module. Slipstream uses its own fixed-tick hovercraft handling model.
+
+## Native window and device probe
+
+Install the SDL2 runtime for your platform (`libsdl2-2.0-0` on Debian/Ubuntu, or the matching `SDL2.dll` alongside the Windows executable). Run the probe on your desktop to open a real window, draw a verified color pattern and record the selected driver. The headless CI fixture uses a software dummy window; physical GPU qualification requires testing the actual display.
+
+```sh
+cargo run --locked --release -p engine-platform -- --probe
+cargo run --locked --release -p engine-platform -- --play
+```
+
+## Native authority and profiling
+
+Start a local server in one terminal, then run a probe in a second terminal. The probe drives a client and checks for authoritative progress. Start additional probes to exercise simultaneous sessions. The hosted browser race runs locally against four AI rivals.
+
+```sh
+cargo run --locked --release -p engine-server -- serve 127.0.0.1:41730
+```
+
+```sh
+cargo run --locked --release -p engine-server -- probe 127.0.0.1:41730 180
+cargo run --locked --release -p engine-server -- profile 10000
+```
+
+The profile command reports the running time of a simulation tick plus snapshot extraction in nanoseconds. To exercise the independent native city-streaming example, run the following command.
+
+```sh
+cargo run --locked --release -p engine-world --example stream_city
+```
+
+The example streams neighboring blocks with multiple worker counts and checks shared seams, tick order and failed reload recovery.
+
+## Project layout
+
+| Directory | Responsibility |
+| --- | --- |
+| `crates/engine-kernels` | Rust reference operations, native assembly and target dispatch |
+| `crates/engine-core` | Authoritative game simulation and physics |
+| `crates/engine-runtime` | Course validation, binary interchange, build-time cooking and runtime asset loading |
+| `crates/engine-physics` | Rapier-based 3D rigid-body physics lab |
+| `crates/engine-world` | Native procedural chunk generation, generational entities and tick-ordered streaming jobs |
+| `crates/engine-server` | Native server for multiplayer sessions |
+| `crates/engine-script` | Compiler and bounded evaluation of gameplay cue rules |
+| `crates/engine-animation` | Skeletal transforms, clip sampling and pose blending for the animated starting gantry |
+| `crates/engine-platform` | Native adapter probe and window presentation test |
+| `crates/engine-web` | Rust exports consumed by the WebAssembly adapter |
+| `site` | Browser player, renderer, interface and compiled engine |
+| `scripts` | Compile the browser module and exercise its game interface |
+| `.github/workflows` | Native Windows/Linux verification and WebAssembly integration testing |
+
+## Author race cues
+
+Edit `assets/scripts/meridian.rules` to map a combination of race events to a localized message, duration and priority. The Rust interpreter compiles at most 32 instructions from up to 4 KiB of source. The browser adapter exposes `setRules(source)` for a checked live reload.
+
+## Third-party notices
+
+The static distribution includes [the WASM dependency notices](site/third-party-notices.txt) and [the Rust standard library notices](site/rust-stdlib-notices.zip). Regenerate them from the pinned Rust toolchain and locked dependencies with `python scripts/third-party-notices.py`. CI compares the shipped files to the upstream texts.

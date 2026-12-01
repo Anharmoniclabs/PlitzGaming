@@ -1,0 +1,12 @@
+# PLITZ course source, format 1. World-space coordinates in meters.
+# id,distance,lateral,half_width,boost_charge
+length=3600
+1,185,-2.8,2.3,0.25
+2,520,3.5,2.2,0.32
+3,910,0,2.4,0.30
+4,1340,-3.6,2.1,0.30
+5,1620,2.8,2.3,0.30
+6,2090,1.6,2.1,0.35
+7,2570,-3.2,2.3,0.30
+8,3080,3.3,2.2,0.32
+9,3420,-1.4,2.4,0.25

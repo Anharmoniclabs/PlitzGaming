@@ -1,0 +1,9 @@
+# Each event can carry multiple flags on one simulation tick.
+# Syntax: on ALL+EVENTS [unless ANY+EVENTS] emit LOCALIZATION_KEY MILLISECONDS PRIORITY
+# The displayed cue is the highest priority match. Equal priorities use document order.
+PLITZ-RULES 1
+on finish emit eventFinish 2200 100
+on lap unless finish emit eventLap 1900 80
+on impact unless finish emit eventImpact 1000 60
+on recharge unless lap+finish emit eventRecharge 1200 50
+on boost unless impact+finish emit eventBoost 900 20
