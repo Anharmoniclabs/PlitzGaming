@@ -1,3 +1,4 @@
+import {makeCourseMaterials,makePitMaterial} from './graphics/course-materials.js';
 import {makeRelayGate} from './graphics/relay-gate.js';
 import {ChunkStream} from './graphics/chunk-stream.js';
 import {makeRivalLights,rivalDetail} from './graphics/rival-lod.js';
@@ -64,8 +65,8 @@ export function createRenderer(canvas,engine) {
    }
  }
  const pitModel=pose(track,30,10.05,-.02),relayMesh=makeRelayGate();
- let pitMesh=null;
- let padList=null,padMesh=new Float32Array();
+ let pitMesh=null,pitMaterial=null,padMaterials=null;
+ let padList=null,padMesh=null;
  let skyImage=null,backend=null,fallbackSurface=null,renderTarget=canvas,disposed=false;
  const stream=new ChunkStream({count:PIECES,size:CHUNK,capacity:11,
    load:id=>makeChunk(track,id),release:mesh=>backend.release(mesh)});
@@ -114,8 +115,23 @@ export function createRenderer(canvas,engine) {
    const [w,h]=resize(),f=track.frame(g.s),c=camera(f,g,w/h,t),items=[];
    const reach=backend.backend==='webgl'?6:3;
    for(const mesh of stream.update(f.s,g.speed,reach))items.push({mesh,model:WORLD});
-   if(g.pads!==padList){backend.release(padMesh);padList=g.pads;padMesh=makePads(track,padList||[]);}
-   items.push({mesh:padMesh,model:WORLD});
+   if(g.pads!==padList){
+     if(padMesh)backend.release(padMesh);
+     padMaterials?.release(backend);padMaterials=null;
+     padList=g.pads;padMesh=null;
+   }
+   const props=[];
+   if(backend.usesMaterials){
+     if(!padMaterials)padMaterials=makeCourseMaterials(track,padList||[],canvas.ownerDocument);
+     for(const pad of padMaterials.surfaces){
+       const distance=(pad.s-g.s+LENGTH*1.5)%LENGTH-LENGTH*.5;
+       // Clip only outside the world's near/far draw range, including the chase-camera offset.
+       if(distance> -24 && distance<640)props.push(pad.item);
+     }
+   }else{
+     if(!padMesh)padMesh=makePads(track,padList||[]);
+     items.push({mesh:padMesh,model:WORLD});
+   }
    const target=g.relayTarget;
    if(target){
      const ds=(target.s-g.s+LENGTH*1.5)%LENGTH-LENGTH*.5;
@@ -126,7 +142,12 @@ export function createRenderer(canvas,engine) {
      }
    }
    const pitDistance=(30-g.s+LENGTH*1.5)%LENGTH-LENGTH*.5;
-   if(pitMesh&&pitDistance> -20&&pitDistance<330)items.push({mesh:pitMesh,model:pitModel});
+   if(pitMesh && pitDistance> -20 && pitDistance<330){
+     if(backend.usesMaterials){
+       if(!pitMaterial)pitMaterial=makePitMaterial(pitMesh,pitModel);
+       props.push(pitMaterial);
+     }else items.push({mesh:pitMesh,model:pitModel});
+   }
    function ship(s,lateral,vertical,yaw,roll,id,speed){
      const body=pose(track,s,lateral,.85+vertical,yaw,roll),base=pose(track,s,lateral,.035,yaw);
      items.push({mesh:shadow,model:base,shadow:true},{mesh:vehicles[id],model:body});
@@ -164,7 +185,7 @@ export function createRenderer(canvas,engine) {
    }
    rivalHistory=nextHistory;
    ship(g.s,g.lateral,g.y||0,g.yaw||0,g.roll||0,0,g.speed);
-   backend.render(c,items,w,h);
+   backend.render(c,items,w,h,props,pitModel.origin);
    stream.prefetchNext();
  }
  function dispose() {
@@ -172,5 +193,5 @@ export function createRenderer(canvas,engine) {
    disposed=true;stream.dispose();rivalHistory.clear();canvas.removeEventListener?.('webglcontextlost',lost);canvas.removeEventListener?.('webglcontextrestored',restored);
    backend?.dispose();fallbackSurface?.remove();
  }
- return {render,resize,dispose,assetsReady,trackPoint:track.point,get streamingStats(){return {resident:stream.meshes.size,bytes:stream.bytes,queued:stream.pending.length,evictions:stream.evictions};},get diagnostics(){return {stream:stream.stats,rivals:{...rivalCounts}};},get backend(){return backend.backend;}};
+ return {render,resize,dispose,assetsReady,trackPoint:track.point,get streamingStats(){return {resident:stream.meshes.size,bytes:stream.bytes,queued:stream.pending.length,evictions:stream.evictions};},get diagnostics(){return {stream:stream.stats,rivals:{...rivalCounts},materials:backend.materialStats||null};},get backend(){return backend.backend;}};
 }

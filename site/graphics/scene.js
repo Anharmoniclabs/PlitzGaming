@@ -131,16 +131,31 @@ export function makeChunk(track,id) {
  return m.finish();
 }
 
+// Geometry for the CPU renderer and the GPU decal share the authored paint layout.
+export const padHalfWidth = pad => Math.min(4, Math.max(.45, pad.halfWidth || 1.5));
+
+export function padPaint(w) {
+  const faces = [];
+  function quad(color, emission, height, ...points) {
+    faces.push({color, emission, height, points});
+  }
+  quad('42646a', .15, .039, [-w,-3.2], [-w,3.2], [w,3.2], [w,-3.2]);
+  for (const x of [-w, w*.94]) {
+    quad('66f3d5', .95, .052, [x,-3.2], [x,3.2], [x+.07,3.2], [x+.07,-3.2]);
+  }
+  for (const z of [-2,0,2]) for (const side of [-1,1]) {
+    quad('91fbe4', .95, .055, [0,z+1], [side*w*.76,z-.12], [side*w*.76,z-.53], [0,z+.54]);
+  }
+  return faces;
+}
+
 export function makePads(track,pads) {
  const mesh=new Mesh();
  for(const pad of pads) {
    if(!Number.isFinite(pad.s)||!Number.isFinite(pad.lateral))continue;
-   const start=pad.s,x=pad.lateral,w=Math.min(4,Math.max(.45,pad.halfWidth||1.5));
-   const p=(dx,dz,h=.039)=>roadPoint(track.frame(start+dz),x+dx,h);
-   mesh.quad(p(-w,-3.2),p(-w,3.2),p(w,3.2),p(w,-3.2),'42646a',.15);
-   for(const dx of [-w,w*.94]) mesh.quad(p(dx,-3.2,.052),p(dx,3.2,.052),p(dx+.07,3.2,.052),p(dx+.07,-3.2,.052),'66f3d5',.95);
-   for(let j=-2;j<=2;j+=2)for(const sign of [-1,1]) {
-     mesh.quad(p(0,j+1,.055),p(sign*w*.76,j-.12,.055),p(sign*w*.76,j-.53,.055),p(0,j+.54,.055),'91fbe4',.95);
+   for(const face of padPaint(padHalfWidth(pad))){
+     const corners=face.points.map(([x,z])=>roadPoint(track.frame(pad.s+z),pad.lateral+x,face.height));
+     mesh.quad(...corners,face.color,face.emission);
    }
  }
  return mesh.finish();

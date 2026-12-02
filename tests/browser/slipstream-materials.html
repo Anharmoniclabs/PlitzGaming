@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Slipstream material integration</title>
+<link rel="icon" href="data:,">
+<style>canvas{width:480px;height:270px}</style>
+<canvas width="480" height="270"></canvas>
+<pre id="result">Running</pre>
+<script type="module">
+import {createEngine} from '../../site/engine.js';
+import {createRenderer} from '../../site/renderer.js';
+
+function check(value, message){if(!value)throw Error(message);}
+
+async function run(){
+  const canvas=document.querySelector('canvas');
+  const bytes=await (await fetch('../../site/engine.wasm')).arrayBuffer();
+  const engine=await createEngine({bytes,storage:null});
+  const renderer=createRenderer(canvas,engine);
+  const gl=canvas.getContext('webgl');
+  function frame(state){
+    renderer.render(state,1);
+    const pixels=new Uint8Array(gl.drawingBufferWidth*gl.drawingBufferHeight*4);
+    gl.readPixels(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+    check(gl.getError()===gl.NO_ERROR,'WebGL error in race material pass');
+    return pixels;
+  }
+  try{
+    check(renderer.backend==='webgl','Expected a WebGL context');
+    check(await renderer.assetsReady,'The authored pit marker did not load');
+    const snap=engine.snapshot();
+    const race={...snap,view:'race',opponents:[],speed:0,steer:0,lateral:0,y:0,yaw:0,roll:0,s:0};
+    frame(race);
+    const marker=renderer.diagnostics.materials;
+    check(marker && marker.shadowTriangles===1860,'Authored pit marker did not cast its material shadow');
+
+    const pad=snap.pads[0];
+    const approach={...race,s:pad.s-7,lateral:pad.lateral};
+    const bare=frame({...approach,pads:[]});
+    const painted=frame(approach);
+    const padStats=renderer.diagnostics.materials;
+    check(padStats && padStats.triangles>=8,'Indexed pad mesh was not submitted');
+    let changed=0,teal=0;
+    for(let i=0;i<painted.length;i+=4){
+      if(Math.abs(painted[i]-bare[i])+Math.abs(painted[i+1]-bare[i+1])+Math.abs(painted[i+2]-bare[i+2])>30){
+        changed++;
+        if(painted[i+1]>painted[i]+36 && painted[i+2]>painted[i]+25)teal++;
+      }
+    }
+    check(changed>200 && teal>70,'Recharge surface and its painted chevrons did not appear in the race');
+    const again=frame(approach);
+    check(painted.every((v,i)=>v===again[i]),'Texture bindings or depth drifted across identical race frames');
+    const cleared=frame({...approach,pads:[]});
+    check(bare.every((v,i)=>v===cleared[i]),'Replacing course pads left geometry or texture state behind');
+    const loss=gl.getExtension('WEBGL_lose_context');
+    check(loss,'Missing context loss test extension');
+    const lost=new Promise(resolve=>canvas.addEventListener('webglcontextlost',resolve,{once:true}));
+    loss.loseContext();
+    await lost;
+    check(renderer.backend==='canvas2d','Race did not switch to its software renderer');
+    renderer.render(approach,1);
+    const restored=new Promise(resolve=>canvas.addEventListener('webglcontextrestored',resolve,{once:true}));
+    setTimeout(()=>loss.restoreContext(),100);
+    await restored;
+    frame(approach);
+    check(renderer.backend==='webgl' && renderer.diagnostics.materials.triangles===padStats.triangles,
+      'Restored race did not rebuild its pad material');
+    return {status:'passed', markerShadowTriangles:marker.shadowTriangles, padChangedPixels:changed,
+      tealPixels:teal, restoredTriangles:renderer.diagnostics.materials.triangles};
+  }finally{
+    renderer.dispose();
+  }
+}
+
+async function finish(value){
+  const result=document.querySelector('#result');
+  result.textContent=JSON.stringify(value);
+  if(location.search==='?ci')await fetch('/result',{method:'POST',body:result.textContent});
+}
+run().then(finish,error=>finish({status:'failed',error:String(error.stack||error)}));
+</script>

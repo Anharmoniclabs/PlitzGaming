@@ -1,30 +1,17 @@
 import {STRIDE} from './mesh.js';
 import {worldVS,worldFS,skyVS,skyFS} from './shaders.js';
+import {linkProgram as program} from './gl-program.js';
+import {createMaterialPass} from './material-renderer.js';
+import {perspectiveCameraMatrix, sunMatrix} from './camera.js';
 
-function program(gl,vs,fs) {
- const shaders=[],prg=gl.createProgram();
- try {
-   for(const [kind,src] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]) {
-     const shader=gl.createShader(kind); shaders.push(shader);
-     gl.shaderSource(shader,src); gl.compileShader(shader);
-     if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));
-     gl.attachShader(prg,shader);
-   }
-   gl.linkProgram(prg);
-   if(!gl.getProgramParameter(prg,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(prg));
-   const loc={prg};
-   for(let i=0;i<gl.getProgramParameter(prg,gl.ACTIVE_UNIFORMS);i++){
-     const n=gl.getActiveUniform(prg,i).name; loc[n]=gl.getUniformLocation(prg,n);
-   }
-   for(let i=0;i<gl.getProgramParameter(prg,gl.ACTIVE_ATTRIBUTES);i++){
-     const n=gl.getActiveAttrib(prg,i).name; loc[n]=gl.getAttribLocation(prg,n);
-   }
-   return loc;
- }catch(error){gl.deleteProgram(prg);throw error;}
- finally{for(const s of shaders)gl.deleteShader(s);}
-}
+const sun = [.66,.7,.3];
+// Match the world shader's original clip coordinates, including their depth precision.
+const near=.30007/(1.00048+1), far=.30007/(1.00048-1);
 export function createGPU(gl) {
  const world=program(gl,worldVS,worldFS),sky=program(gl,skyVS,skyFS);
+ let materials=null, lastMaterialStats=null;
+ try { materials=createMaterialPass(gl,{shadowSize:512}); }
+ catch(error){ console.warn('Using vertex-colored race props on this WebGL device.',error); }
  const uploaded=new Map();
  let skyTexture=gl.createTexture(),hasSky=false;
  gl.bindTexture(gl.TEXTURE_2D,skyTexture);
@@ -42,7 +29,10 @@ export function createGPU(gl) {
  gl.bindBuffer(gl.ARRAY_BUFFER,full);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
  gl.disable(gl.CULL_FACE);
  const attrs=[['aPos',3,0],['aNorm',3,3],['aColor',3,6],['aEm',1,9],['aKind',1,10]];
- function release(mesh){const old=uploaded.get(mesh);if(old){gl.deleteBuffer(old);uploaded.delete(mesh);}}
+ function release(mesh){
+   materials?.release(mesh);
+   const old=uploaded.get(mesh);if(old){gl.deleteBuffer(old);uploaded.delete(mesh);}
+ }
  function sceneUniforms(p,c){
    gl.uniform3fv(p.uForward,c.forward);gl.uniform3fv(p.uRight,c.right);gl.uniform3fv(p.uUp,c.up);
    gl.uniform2f(p.uLens,c.lensX,c.lensY);
@@ -60,15 +50,28 @@ export function createGPU(gl) {
    gl.drawArrays(gl.TRIANGLES,0,mesh.length/STRIDE);
  }
  return {
-  backend:'webgl',setSkyImage,
+  backend:'webgl',setSkyImage,usesMaterials:!!materials,
+  get materialStats(){return lastMaterialStats;},
   release,
-  render(c,items,w,h){
+  render(c,items,w,h,props=[],lightCenter=c.eye){
    gl.viewport(0,0,w,h);gl.depthMask(true);gl.clear(gl.DEPTH_BUFFER_BIT);gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);
+   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,skyTexture);
    gl.useProgram(sky.prg);gl.bindBuffer(gl.ARRAY_BUFFER,full);gl.enableVertexAttribArray(sky.aCoord);gl.vertexAttribPointer(sky.aCoord,2,gl.FLOAT,false,0,0);
    sceneUniforms(sky,c);gl.uniform1i(sky.uSky,0);gl.uniform1i(sky.uHasSky,hasSky?1:0);gl.drawArrays(gl.TRIANGLES,0,3);gl.disableVertexAttribArray(sky.aCoord);
    gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.useProgram(world.prg);sceneUniforms(world,c);gl.uniform3fv(world.uEye,c.eye);
    for(const [n] of attrs)gl.enableVertexAttribArray(world[n]);
    for(const item of items)if(!item.flame&&!item.shadow)draw(item);
+   lastMaterialStats=null;
+   if(materials && props.length){
+     for(const [n] of attrs)gl.disableVertexAttribArray(world[n]);
+     materials.render({
+       items:props,viewProjection:perspectiveCameraMatrix(c,near,far),eye:c.eye,
+       lightDirection:sun,lightViewProjection:sunMatrix(lightCenter,sun,12),
+     },{loadColor:true,loadDepth:true});
+     lastMaterialStats={...materials.stats};
+     gl.useProgram(world.prg);
+     for(const [n] of attrs)gl.enableVertexAttribArray(world[n]);
+   }
    gl.depthMask(false);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
    for(const item of items)if(item.shadow)draw(item);
    gl.depthMask(false);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE);
@@ -76,6 +79,6 @@ export function createGPU(gl) {
    gl.depthMask(true);gl.disable(gl.BLEND);
    for(const [n] of attrs)gl.disableVertexAttribArray(world[n]);
   },
-  dispose(){for(const b of uploaded.values())gl.deleteBuffer(b);uploaded.clear();gl.deleteBuffer(full);gl.deleteTexture(skyTexture);gl.deleteProgram(world.prg);gl.deleteProgram(sky.prg);}
+  dispose(){materials?.dispose();for(const b of uploaded.values())gl.deleteBuffer(b);uploaded.clear();gl.deleteBuffer(full);gl.deleteTexture(skyTexture);gl.deleteProgram(world.prg);gl.deleteProgram(sky.prg);}
  };
 }

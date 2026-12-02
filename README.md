@@ -8,6 +8,8 @@ PlitzGaming is a modular Rust game engine with native and WebAssembly hosts. Sli
 
 ## Use an engine system independently
 
+A browser game can import the [WebGL material renderer](docs/material-renderer.md) directly. It accepts a camera, light, meshes and textures without loading the racing simulation. The material renderer also works as a pass inside an existing WebGL renderer.
+
 The survey example runs an authored timed objective without loading a vehicle, course, game loop or graphics device. Change the trigger IDs and deadline in `crates/engine-runtime/examples/survey.mission` to define another scenario. The second command measures the browser renderer’s CPU mesh residency without a GPU.
 
 ```sh

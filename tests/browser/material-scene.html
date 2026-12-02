@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Plitz material renderer readback</title>
+<link rel="icon" href="data:,">
+<canvas id="viewport" width="128" height="128"></canvas>
+<pre id="result">Running</pre>
+<script type="module">
+import {MaterialRenderer, createMaterialPass} from '../../site/graphics/material-renderer.js';
+import {modelMatrix, orthographicCameraMatrix, sunMatrix} from '../../site/graphics/camera.js';
+
+function check(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+function mask(color) {
+  const image = document.createElement('canvas');
+  image.width = 16; image.height = 2;
+  const ctx = image.getContext('2d');
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, 8, 2);
+  return image;
+}
+
+async function run() {
+  const canvas = document.querySelector('canvas');
+  const renderer = new MaterialRenderer(canvas, {shadowSize: 256});
+  const gl = renderer.gl;
+  try {
+    const tile = renderer.mesh({
+      positions: [-1,-1,0, 1,-1,0, 1,1,0, -1,1,0],
+      uvs: [0,0, 1,0, 1,1, 0,1], indices: [0,1,2,0,2,3],
+    });
+    const texture = renderer.texture(mask('#ff0000'));
+    const camera = {right:[1,0,0], up:[0,1,0], look:[0,0,-1], focus:[0,0,0],
+      eye:[0,0,2], cx:64, cy:64, zoom:64};
+    const lightDirection = [1.5,0,1];
+    const floor = {mesh:tile, color:[.75,.75,.75,1], castShadow:false};
+    const sign = {mesh:tile, texture, cutout:0.5, unlit:true,
+      model:modelMatrix([0,0,.45],[.3,0,0],[0,.25,0])};
+    const scene = {items:[floor,sign], eye:camera.eye, lightDirection,
+      viewProjection:orthographicCameraMatrix(camera,128,128,2),
+      lightViewProjection:sunMatrix([0,0,0],lightDirection,2)};
+
+    function pixel(worldX, worldY) {
+      const rgba = new Uint8Array(4);
+      gl.readPixels(Math.floor(64+64*worldX), Math.floor(64+64*worldY), 1,1, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+      return [...rgba];
+    }
+    function sample() {
+      check(renderer.render(scene), 'Scene did not render');
+      const pixels = {ink:pixel(-.15,0), hole:pixel(.15,0), umbra:pixel(-.82,0),
+        throughHole:pixel(-.52,0), floor:pixel(.15,.6)};
+      check(gl.getError() === gl.NO_ERROR, 'Unexpected WebGL error');
+      return pixels;
+    }
+
+    const first = sample();
+    check(renderer.stats.drawCalls === 2 && renderer.stats.shadowDrawCalls === 1, 'Wrong shadow or color pass draw count');
+    check(renderer.stats.triangles === 4 && renderer.stats.shadowTriangles === 2, 'Indexed quad triangle count changed');
+    check(first.ink[0] > 220 && first.ink[1] < 15, 'Opaque texel did not draw red');
+    check(first.hole.every((v,i) => Math.abs(v-first.floor[i]) <= 2), 'Transparent texel covered the floor');
+    check(first.floor[0] - first.umbra[0] > 24, 'Opaque texel did not cast a shadow');
+    check(Math.abs(first.throughHole[0] - first.floor[0]) <= 3, 'Transparent texel cast a solid shadow');
+    sign.castShadow = false;
+    check(Math.abs(sample().umbra[0]-first.floor[0]) <= 3, 'Disabling the caster left stale shadow pixels');
+    sign.castShadow = true;
+
+    // A second host pass draws into the same target after an existing frame.
+    // A patch behind the floor must be occluded. Moving it forward reveals it.
+    const beforeOverlay = sample();
+    const overlay = createMaterialPass(gl, {shadowSize:256});
+    try {
+      const square = {mesh:tile, color:[0,0,1,1], unlit:true, castShadow:false,
+        model:modelMatrix([0,0,-.2],[.25,0,0],[0,.25,0])};
+      const second = {...scene, items:[square]};
+      overlay.render(second, {loadColor:true, loadDepth:true});
+      check(pixel(-.15,0).every((v,i) => v === beforeOverlay.ink[i]), 'Loading depth failed to occlude a later draw');
+      square.model = modelMatrix([0,0,.8],[.25,0,0],[0,.25,0]);
+      overlay.render(second, {loadColor:true, loadDepth:true});
+      check(pixel(-.15,0)[2] > 220, 'A foreground draw in the second pass did not appear');
+      check(pixel(.15,.6).every((v,i) => v === beforeOverlay.floor[i]), 'Loading color erased the first pass outside the patch');
+    } finally {
+      overlay.dispose();
+    }
+
+    renderer.updateTexture(texture, mask('#00ff00'));
+    renderer.release(tile);
+    const green = sample();
+    check(green.ink[1] > 220 && green.ink[0] < 15, 'Texture replacement or mesh reupload failed');
+    const lose = gl.getExtension('WEBGL_lose_context');
+    check(lose, 'This test requires WEBGL_lose_context');
+    const lost = new Promise(resolve => canvas.addEventListener('webglcontextlost', resolve, {once:true}));
+    lose.loseContext();
+    await lost;
+    check(!renderer.ready && !renderer.render(scene), 'Lost context accepted a draw');
+    const restored = new Promise(resolve => canvas.addEventListener('webglcontextrestored', resolve, {once:true}));
+    setTimeout(() => lose.restoreContext(), 100);
+    await restored;
+    const again = sample();
+    check(JSON.stringify(again) === JSON.stringify(green), 'Restoring the context changed the scene');
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    return {status:'passed', adapter:info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+      samples:first, restoredInk:again.ink};
+  } finally {
+    renderer.dispose();
+    renderer.dispose();
+    check(!renderer.ready, 'Disposed renderer is ready');
+  }
+}
+
+const result = document.querySelector('#result');
+async function finish(value) {
+  result.textContent = JSON.stringify(value);
+  if (location.search === '?ci') {
+    await fetch('/result', {method:'POST', body:result.textContent});
+  }
+}
+run().then(finish, error => finish({status:'failed', error:String(error.stack || error)}));
+</script>
+</html>
