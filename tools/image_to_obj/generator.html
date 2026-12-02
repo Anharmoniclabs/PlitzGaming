@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="studio-token" content="__STUDIO_TOKEN__">
+<title>Image to 3D · Plitz Asset Studio</title>
+<style nonce="__STUDIO_NONCE__">
+:root {color-scheme:dark;--bg:#131518;--panel:#1b1e22;--sub:#aeb5ba;--line:#393e42;--ink:#f4f3ee;--accent:#bdf16d}
+*{box-sizing:border-box} body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.52 Inter,system-ui,sans-serif}
+header,main{width:min(960px,calc(100% - 40px));margin:auto} header{height:75px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);font-weight:650}
+header strong{font-size:23px;letter-spacing:-.09em;font-style:italic}header span{color:var(--sub);padding-left:12px;border-left:1px solid var(--line)}
+main{padding:46px 0 48px}h1{font-size:clamp(34px,5vw,57px);letter-spacing:-.065em;line-height:1.02;margin:0 0 12px;font-weight:620}
+p{color:var(--sub);margin:0}.intro{margin-bottom:30px}form{display:grid;grid-template-columns:minmax(0,1.28fr) minmax(260px,1fr);border:1px solid var(--line);background:var(--panel);border-radius:12px;overflow:hidden}
+.source,.settings{padding:24px}.source{border-right:1px solid var(--line)}h2{font-size:18px;letter-spacing:-.03em;margin:0 0 17px}
+.preview{display:grid;width:100%;height:295px;place-items:center;border:1px dashed #555d61;border-radius:7px;background:#15181b;overflow:hidden;color:var(--sub);cursor:pointer;text-align:center}
+.preview:hover,.dragging .preview{border-color:var(--accent)}.preview span{display:block} .preview strong{color:var(--ink);display:block;margin-top:6px} .upload-mark{margin:auto;font:400 38px/1 monospace;color:var(--accent)}
+.preview img{width:100%;height:100%;object-fit:contain;background-color:#25292c;background-image:conic-gradient(#24282a 25%,transparent 0 50%,#24282a 0 75%,transparent 0);background-size:18px 18px}
+.source input{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.source input:focus-visible+.preview{outline:2px solid var(--accent);outline-offset:3px}
+.meta{margin-top:10px;font-size:13px;overflow-wrap:anywhere;min-height:20px}.settings{display:flex;flex-direction:column;gap:14px}.settings h2{margin-bottom:0}
+.field label{font-weight:600;display:block;margin-bottom:6px}.value{display:flex;align-items:center;background:#121416;border:1px solid #51565b;border-radius:5px}
+.value input{width:100%;background:transparent;border:0;padding:10px 12px;color:var(--ink);font:inherit}.value span{padding-right:13px;color:var(--sub)}
+.check{display:flex;gap:10px;align-items:center;cursor:pointer}.check input{accent-color:var(--accent);width:17px;height:17px;margin:0}.small{font-size:13px}
+button{background:var(--accent);color:#19220b;border:0;border-radius:6px;cursor:pointer;min-height:44px;font:650 15px/1.2 Inter,system-ui,sans-serif;padding:10px 18px}
+button:disabled{opacity:.53;cursor:default}button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#generate{margin-top:auto}#result{margin-top:14px;border:1px solid var(--line);border-radius:8px;padding:16px 20px;display:flex;gap:14px;align-items:center;justify-content:space-between}
+#result strong{display:block}#progress{margin-top:4px;font-size:13px}#download{flex-shrink:0}details{margin-top:22px;color:var(--sub)}a{color:var(--accent)}summary{cursor:pointer;color:var(--ink);width:fit-content}
+details ol{padding-left:24px;line-height:1.65}code{color:var(--ink);overflow-wrap:anywhere}[hidden]{display:none!important}
+@media(max-width:640px){header,main{width:min(100% - 24px,960px)}header{height:58px}main{padding-top:28px}form{grid-template-columns:1fr}.source,.settings{padding:16px}.source{border-right:0;border-bottom:1px solid var(--line)}.preview{height:220px}#result{align-items:flex-start;flex-direction:column}}
+</style>
+</head>
+<body>
+<header><strong>PLITZ</strong><span>Asset Studio</span></header>
+<main>
+<h1>Image to 3D</h1>
+<p class="intro">Reconstruct one character or prop as a textured Wavefront model on this computer.</p>
+<form id="form">
+<section class="source" id="drop">
+<h2>Source image</h2>
+<input id="file" type="file" accept="image/png,image/jpeg" aria-label="Choose a source image">
+<label class="preview" id="pick" for="file"><span id="placeholder"><span class="upload-mark" aria-hidden="true">↑</span><strong>Choose an image</strong><span>or drop it here</span></span><img id="preview" alt="Selected reconstruction source" hidden></label>
+<p class="meta" id="metadata">PNG or JPEG · up to 20 MiB</p>
+</section>
+<section class="settings">
+<h2>Mesh settings</h2>
+<div class="field"><label for="height">Object height</label><div class="value"><input id="height" type="number" value="1.75" min=".001" max="1000" step="any" required><span>m</span></div></div>
+<label class="check"><input id="matte" type="checkbox">Remove background</label>
+<label class="check"><input id="detail" type="checkbox">Project source detail onto the front</label>
+<label class="check"><input id="closed" type="checkbox" checked>Require closed surface</label>
+<p class="small">Use a transparent cutout or enable background removal. The first run downloads model files if they are missing.</p>
+<button id="generate" type="submit" disabled>Generate OBJ</button>
+</section>
+</form>
+<section id="result" aria-live="polite" hidden><div><strong id="stage"></strong><p id="progress"></p><a id="directions" href="#import" class="small" hidden>Import directions</a></div><button id="download" hidden>Download ZIP</button></section>
+<details id="import"><summary>How to import the bundle</summary><ol><li>Unzip the download. Keep <code>asset.obj</code>, <code>asset.mtl</code> and <code>asset-albedo.png</code> in the same folder.</li><li>In Plitz Asset Studio, select those three files together. In Blender, use <strong>File → Import → Wavefront (.obj)</strong> and select the OBJ.</li><li>Rotate the mesh to inspect its back and sides. The reconstruction estimates surfaces hidden in the source image. Open <code>asset-report.json</code> for its topology and scale.</li></ol></details>
+</main>
+<script nonce="__STUDIO_NONCE__">
+'use strict';
+const $=id=>document.getElementById(id);
+const headers={'X-Studio-Token':document.querySelector('meta[name="studio-token"]').content};
+let selected=null,selectedMime='',imageURL=null,job=null,timer=0,generating=false,downloading=false;
+const elapsed=seconds=>Math.floor(seconds/60)+'m '+Math.floor(seconds%60)+'s';
+function buttons(){
+  $('generate').disabled=!selected||generating;
+  $('download').disabled=downloading;
+  for(const id of ['file','height','matte','closed','detail'])$(id).disabled=generating;
+}
+function display(stage,detail,download=false){
+  $('result').hidden=false;$('stage').textContent=stage;$('progress').textContent=detail;
+  $('download').hidden=!download;$('directions').hidden=!download;
+}
+function select(file){
+  if(!file||generating)return;
+  const mime=file.type||(/\.png$/i.test(file.name)?'image/png':/\.jpe?g$/i.test(file.name)?'image/jpeg':'');
+  if(!['image/png','image/jpeg'].includes(mime)||file.size>20*1024*1024){
+    selected=null;selectedMime='';$('file').value='';$('preview').hidden=true;$('placeholder').hidden=false;
+    if(imageURL){URL.revokeObjectURL(imageURL);imageURL=null;}
+    $('metadata').textContent='PNG or JPEG · up to 20 MiB';buttons();
+    display('Choose another image','Select a PNG or JPEG under 20 MiB.');return;
+  }
+  selected=file;selectedMime=mime;
+  if(imageURL)URL.revokeObjectURL(imageURL);
+  imageURL=URL.createObjectURL(file);
+  $('preview').hidden=false;$('preview').src=imageURL;$('placeholder').hidden=true;
+  $('metadata').textContent=file.name+' · '+(file.size/1024/1024).toFixed(2)+' MiB';
+  buttons();
+}
+$('directions').addEventListener('click',()=>{$('import').open=true;});
+$('file').addEventListener('change',e=>select(e.target.files[0]));
+for(const type of ['dragenter','dragover'])$('drop').addEventListener(type,e=>{e.preventDefault();$('drop').classList.add('dragging');});
+for(const type of ['dragleave','drop'])$('drop').addEventListener(type,e=>{e.preventDefault();$('drop').classList.remove('dragging');if(type==='drop')select(e.dataTransfer.files[0]);});
+async function request(path,init={}){
+  const response=await fetch(path,{cache:'no-store',...init,headers:{...headers,...(init.headers||{})}});
+  if(!response.ok){const data=await response.json();throw new Error(data.error||'Request failed.');}
+  return response;
+}
+function reflect(data){
+  clearTimeout(timer);
+  if(data.state==='idle'){generating=false;buttons();return;}
+  job=data.id;generating=data.state==='running';buttons();
+  if(data.state==='ready'){
+    const s=data.summary;
+    display(data.stage,s.faces.toLocaleString()+' triangles · '+s.components+' component'+(s.components===1?'':'s')+' · '+(s.watertight?'closed surface':'open or nonmanifold surface')+(s.front_detail?' · '+(s.front_detail==='applied'?'source detail applied':'reconstruction colors retained'):'')+' · '+elapsed(data.elapsed),true);
+  }else if(generating){
+    display(data.stage,'Elapsed '+elapsed(data.elapsed));timer=setTimeout(poll,850);
+  }else display('Reconstruction stopped',data.stage);
+}
+async function poll(){
+  try{reflect(await (await request('/api/status'+(job?'/'+job:''))).json());}
+  catch(e){display('Connection interrupted','Waiting for the local generator.');timer=setTimeout(poll,1800);}
+}
+$('form').addEventListener('submit',async e=>{
+  e.preventDefault();if(!selected||generating)return;
+  clearTimeout(timer);generating=true;buttons();display('Reading source image','Sending to the local reconstruction process.');
+  const query=new URLSearchParams({height:$('height').value,matte:$('matte').checked?'1':'0',closed:$('closed').checked?'1':'0',detail:$('detail').checked?'1':'0'});
+  try{reflect(await (await request('/api/generate?'+query,{method:'POST',body:selected,headers:{'Content-Type':selectedMime}})).json());}
+  catch(error){generating=false;buttons();display('Could not start reconstruction',error.message);}
+});
+$('download').addEventListener('click',async()=>{
+  if(!job||downloading)return;downloading=true;buttons();
+  try{
+    const data=await (await request('/api/download/'+job)).blob(),url=URL.createObjectURL(data);
+    const a=document.createElement('a');a.href=url;a.download='Plitz-OBJ.zip';document.body.append(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+  }catch(e){display('Download unavailable',e.message);}
+  finally{downloading=false;buttons();}
+});
+poll();
+</script>
+</body></html>

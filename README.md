@@ -6,6 +6,10 @@
 
 PlitzGaming is a modular Rust game engine with native and WebAssembly hosts. Slipstream is its playable reference application. Its track, hovercraft and race rules exercise the engine alongside independent world-streaming, navigation, physics and networking examples.
 
+## Build a game asset from an image
+
+Use the [image-to-OBJ tools](tools/image_to_obj/README.md) to generate a full 3D candidate locally from one picture, export a textured Wavefront model, and inspect its topology. The local browser generator accepts a photo or transparent PNG. Plitz games can load the OBJ, MTL and PNG together using the shared [Wavefront file loader](site/graphics/wavefront-files.js).
+
 ## Use an engine system independently
 
 A browser game can import the [WebGL material renderer](docs/material-renderer.md) directly. It accepts a camera, light, meshes and textures without loading the racing simulation. The material renderer also works as a pass inside an existing WebGL renderer.

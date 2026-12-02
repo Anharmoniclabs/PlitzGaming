@@ -1,0 +1,11 @@
+# Runtime for neural inference and CPU Lewiner surface extraction. The active interpreter provides PyTorch.
+numpy==1.26.4
+Pillow==10.4.0
+transformers==4.40.2
+huggingface-hub==0.25.2
+omegaconf==2.3.0
+einops==0.7.0
+trimesh==4.0.5
+imageio==2.36.1
+scipy==1.13.1
+scikit-image==0.24.0
