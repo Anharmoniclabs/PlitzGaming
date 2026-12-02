@@ -45,6 +45,8 @@ The recorded parity fixture used seed 237 and changing input for 10,000 ticks. T
 
 ## Continuing from this revision
 
+The [engine integration roadmap](PLITZ-INTEGRATION-ROADMAP.md) lists proposed work in dependency order and defines the evidence needed to accept each milestone.
+
 Start from the commit containing this file and its Cargo.lock. Recheck the acceptance commands, record the actual adapter, device and build, and link new evidence to the tested commit. For a failed change, retain its input/seed and last passing scene. Keep the compiled site/engine.wasm in sync with Rust changes.
 
 The next hardware gate is a real Windows PC and the NVS 510 running the native probe and race. The browser and SDL player use different presentation backends. Advanced renderer work includes GPU occlusion and general scene LOD, deferred lighting and ray tracing. Full humanoid skeletal skinning/IK, soft-body gameplay, a general-purpose 3D scene editor, console/mobile-native packages and internet matchmaking are later milestones. The procedural city runtime and the racing circuit are separate scenes.
