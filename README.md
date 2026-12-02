@@ -29,7 +29,7 @@ Open [localhost:8080](http://localhost:8080). Select Circuit or Midnight Relay a
 
 ## Build and test
 
-Install Rust 1.100.1 with rustup, Node.js 22 or newer, and the WebAssembly standard library. From the repository root, run these commands.
+Install Rust 1.100.1 with rustup, Node.js 22 or newer, the WebAssembly standard library, and Binaryen 120. Put `wasm-opt` on PATH or set `WASM_OPT` to its executable. See the [optimizer fixture and measurements](docs/wasm-optimization.md). From the repository root, run these commands.
 
 ```sh
 rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
