@@ -117,6 +117,8 @@ The example streams neighboring blocks with multiple worker counts and checks sh
 
 Edit `assets/scripts/meridian.rules` to map a combination of race events to a localized message, duration and priority. The Rust interpreter compiles at most 32 instructions from up to 4 KiB of source. The browser adapter exposes `setRules(source)` for a checked live reload.
 
+See [static prop packing](docs/prop-packs.md) for the opt-in meshoptimizer cooker, browser selection and transfer measurements.
+
 ## Third-party notices
 
 The static distribution includes [the WASM dependency notices](site/third-party-notices.txt) and [the Rust standard library notices](site/rust-stdlib-notices.zip). Regenerate them from the pinned Rust toolchain and locked dependencies with `python scripts/third-party-notices.py`. CI compares the shipped files to the upstream texts.

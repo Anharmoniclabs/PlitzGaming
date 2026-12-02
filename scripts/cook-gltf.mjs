@@ -106,7 +106,7 @@ function material(doc,i) {
   requireValue([...base,...emissive].every(x=>x>=0&&x<=1),'Material factor out of range.');
   return {base,emissive,light:Math.max(...emissive)};
 }
-export async function cookGltf(input,baseDir='.') {
+export async function cookGltf(input,baseDir='.',{meshopt=false}={}) {
   const {doc,bin}=parseFile(Buffer.from(input));
   requireValue(doc.asset?.version==='2.0','Expected glTF 2.0.');
   requireValue(!doc.extensionsRequired?.length&&!doc.skins?.length&&!doc.animations?.length,'Expected a static glTF without required extensions, skins or animation.');
@@ -147,12 +147,18 @@ export async function cookGltf(input,baseDir='.') {
   const result=Buffer.alloc(HEADER+out.length*4);
   result.write('PM01');result.writeUInt16LE(1,4);result.writeUInt16LE(STRIDE*4,6);result.writeUInt32LE(out.length/STRIDE,8);
   out.forEach((x,i)=>{requireValue(Number.isFinite(Math.fround(x)),'Invalid cooked vertex.');result.writeFloatLE(x,HEADER+i*4);});
-  result.writeUInt32LE(checksum(result.subarray(HEADER)),12);return result;
+  result.writeUInt32LE(checksum(result.subarray(HEADER)),12);
+  if (!meshopt) return result;
+  const {packProp} = await import('./pack-prop.mjs');
+  return packProp(result.subarray(HEADER));
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
-  const [input,output]=process.argv.slice(2);
-  if(!input||!output)throw Error('Usage: node scripts/cook-gltf.mjs scene.gltf|scene.glb output.pmsh');
-  const bytes=await cookGltf(await readFile(input),dirname(resolve(input)));
+  const args=process.argv.slice(2);
+  const meshopt=args[0]==='--meshopt';
+  if(meshopt)args.shift();
+  const [input,output]=args;
+  if(args.length!==2||!input||!output)throw Error('Usage: node scripts/cook-gltf.mjs [--meshopt] scene.gltf|scene.glb output.pmsh');
+  const bytes=await cookGltf(await readFile(input),dirname(resolve(input)),{meshopt});
   await writeFile(output,bytes);
-  console.log(`Cooked ${bytes.readUInt32LE(8)/3} triangles into ${output}.`);
+  console.log(`Cooked ${bytes.readUInt32LE(8)/3} triangles into ${output} (${bytes.length} bytes).`);
 }
