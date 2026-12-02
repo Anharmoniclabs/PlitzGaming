@@ -40,32 +40,32 @@ class RequestError(Exception):
         self.message = message
 
 
+def jpeg_dimensions(data):
+    i = 2
+    frame_markers = {0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf}
+    while i < len(data) and data[i] == 255:
+        while i < len(data) and data[i] == 255:
+            i += 1
+        if i+3 > len(data):
+            break
+        marker = data[i]
+        i += 1
+        size = int.from_bytes(data[i:i+2],"big")
+        if size < 2 or i+size > len(data) or marker in {0xda,0xd9}:
+            break
+        if marker in frame_markers and size >= 8:
+            h,w = struct.unpack(">HH",data[i+3:i+7])
+            return w,h
+        i += size
+    raise RequestError(400,"The JPEG size could not be read.")
+
+
 def check_image(data, mime):
     if mime == "image/png" and data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR" and len(data) >= 33:
         w,h = struct.unpack(">II",data[16:24])
         suffix = ".png"
     elif mime == "image/jpeg" and data[:2] == b"\xff\xd8":
-        i = 2
-        while i < len(data) and data[i] == 255:
-            while i < len(data) and data[i] == 255:
-                i += 1
-            if i+3 > len(data):
-                break
-            marker = data[i]
-            i += 1
-            size = int.from_bytes(data[i:i+2],"big")
-            if size < 2 or i+size > len(data):
-                break
-            if marker in {0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf} and size >= 8:
-                h,w = struct.unpack(">HH",data[i+3:i+7])
-                break
-            if marker in {0xda,0xd9}:
-                break
-            i += size
-        else:
-            raise RequestError(400,"The JPEG size could not be read.")
-        if 'w' not in locals():
-            raise RequestError(400,"The JPEG size could not be read.")
+        w,h = jpeg_dimensions(data)
         suffix = ".jpg"
     else:
         raise RequestError(415,"Choose a PNG or JPEG image.")
@@ -322,7 +322,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             url = urlsplit(self.path)
-            self.check(url.path != "/")
+            self.check(url.path not in {"/","/favicon.ico"})
+            if url.path == "/favicon.ico" and not url.query:
+                self.send_bytes(b"", "image/x-icon", 204)
+                return
             if url.path == "/" and not url.query:
                 nonce = secrets.token_urlsafe(18)
                 page = self.server.page.replace("__STUDIO_TOKEN__",self.server.token).replace("__STUDIO_NONCE__",nonce)

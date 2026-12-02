@@ -13,7 +13,7 @@ import zipfile
 
 from PIL import Image
 
-from studio_server import FILES, LocalServer
+from studio_server import FILES, LocalServer, check_image
 
 
 def fixture_png():
@@ -100,6 +100,18 @@ out=Path(get('--out'));out.mkdir()
             self.assertEqual(bundle.namelist(),list(FILES))
             self.assertEqual(bundle.read("asset-albedo.png"),fixture_png())
         self.assertNotIn(self.tmp.name,str(terminal))
+
+    def test_shutdown_releases_active_process_and_temporary_inputs(self):
+        self.assertEqual(self.send()[0],202)
+        folder = self.server.jobs.root
+        self.stop()
+        self.assertFalse(folder.exists())
+        self.assertFalse(self.server.jobs.worker.is_alive())
+
+    def test_progressive_jpeg_dimensions(self):
+        stream = io.BytesIO()
+        Image.new("RGB",(37,19)).save(stream,format="JPEG",progressive=True)
+        self.assertEqual(check_image(stream.getvalue(),"image/jpeg"),".jpg")
 
     def test_input_limits_origin_rebinding_and_token(self):
         for headers in ({"Host":"arbitrary.invalid:"+str(self.port)},{"Origin":"http://untrusted.invalid"},
