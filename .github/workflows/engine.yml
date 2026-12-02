@@ -42,10 +42,18 @@ jobs:
         run: node scripts/smoke-web.mjs
       - name: Install Rust with WebAssembly support
         run: rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
+      - name: Install pinned Binaryen
+        run: |
+          curl --fail --location --retry 3 https://github.com/WebAssembly/binaryen/releases/download/version_120/binaryen-version_120-x86_64-linux.tar.gz -o "$RUNNER_TEMP/binaryen.tgz"
+          echo "ddb097af51d1bdb17300d986b0de7d97422f1933dedb4c9eda3510e0bf4076cc  $RUNNER_TEMP/binaryen.tgz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/binaryen.tgz" -C "$RUNNER_TEMP" binaryen-version_120/bin/wasm-opt
+          echo "$RUNNER_TEMP/binaryen-version_120/bin" >> "$GITHUB_PATH"
       - name: Compile the browser engine
         env:
           RUSTUP_TOOLCHAIN: 1.100.1
         run: node scripts/build-web.mjs
+      - name: Compare reference and optimized WASM load
+        run: node scripts/bench-wasm-load.mjs target/wasm32-unknown-unknown/release/engine_web.wasm site/engine.wasm
       - name: Test the freshly rebuilt browser module
         run: node scripts/smoke-web.mjs
       - name: Check bounded stream residency

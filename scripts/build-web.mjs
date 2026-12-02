@@ -1,7 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { optimizeWeb } from './optimize-web.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const build = spawnSync(process.env.CARGO || "cargo", [
@@ -23,7 +25,7 @@ const site = join(root, "site");
 const staging = mkdtempSync(join(site, ".engine-build-"));
 try {
   const staged = join(staging, "engine.wasm");
-  copyFileSync(modulePath, staged);
+  optimizeWeb(modulePath, staged);
   chmodSync(staged, 0o644);
   renameSync(staged, join(site, "engine.wasm"));
 } finally {
