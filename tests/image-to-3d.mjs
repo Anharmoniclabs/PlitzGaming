@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { execFile } from 'node:child_process';
-import { predictDepth, predictForeground, silhouetteDepth } from '../site/background-segmenter.js';
+import { predictDepth, predictForeground, silhouetteDepth } from '../site/models/image-to-3d/background-segmenter.js';
 import {
   applyMeshSilhouette, buildImageMeshGlb, createMeshSilhouette, processImageToCutout,
-} from '../site/image-to-3d-orchestrator.js';
+} from '../site/models/image-to-3d/image-to-3d-orchestrator.js';
 import { parseGltf } from '../site/graphics/gltf.js';
 
 const execFileAsync = promisify(execFile);
@@ -225,7 +225,7 @@ test('synthetic training is reproducible and exports five hold-out examples', as
     const model = join(root, `model-${suffix}.json`);
     const examples = join(root, `examples-${suffix}`);
     await execFileAsync(process.execPath, [
-      'scripts/train-background-segmenter.mjs',
+      'models/image-to-3d/train.mjs',
       '--count', '50', '--size', '24', '--seed', '127',
       '--out', data, '--model', model, '--examples', examples,
     ], { cwd: new URL('../', import.meta.url) });

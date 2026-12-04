@@ -6,6 +6,15 @@ Run `./scripts/launch-studio.sh` from the repository root, then open
 Studio uses the engine's WebGL material renderer; its scene view is an isometric
 3D camera and Map is an overhead camera.
 
+## Studio labs
+
+In the editor viewport, open **Tools** and select **Navigation lab** or **Physics lab**. Each opens in a new tab so your scene stays open.
+
+| Tool | What you can test |
+| --- | --- |
+| [Navigation lab](../site/studio/labs/navigation/index.html) | Move the start and goal, close streets, and inspect the route returned by the engine’s A* planner. |
+| [Physics lab](../site/studio/labs/physics/index.html) | Spawn rigid bodies, change gravity, and click a body to apply an impulse in the engine’s Rapier simulation. |
+
 ## Build and edit a scene
 
 Create a project, add primitives from the shelf, or choose **Import asset**.
@@ -68,7 +77,7 @@ and buffers into a GLB before importing. The original `.pmsh` path still works.
 | Playback | Clip selection, scrubbing, play/pause, loop toggle, rest/clip blending |
 | Joint editing | Select an imported joint; edit rest position, Euler rotation and scale; undo/reset/save |
 
-Animation sampling runs in Rust through `site/rig-engine.js` and the rebuilt
+Animation sampling runs in Rust through `site/engine/api/rig-engine.js` and the rebuilt
 `site/engine.wasm`. The viewport applies skinning to retained mesh buffers and
 renders the resulting geometry in WebGL. The clip sampler does not fall back to
 JavaScript. Rest-pose edits retain the imported weights and inverse bind matrices;
@@ -92,11 +101,11 @@ Select an imported PNG, JPEG or WebP image and open **Image to 3D · prototype**
 
 Mesh creation is undoable. Select the model and choose **Download model** under
 **Asset details** to save its GLB with the texture embedded. The generated mesh
-is an unrigged base for further modeling. The [JC sample](../examples/image-to-3d/jc-four-view.glb)
-was generated from the first four panels of the [turnaround sheet](../examples/image-to-3d/a62cab0c-2fb0-4dfb-af58-5516695a6785.png).
+is an unrigged base for further modeling. The [JC sample](../models/image-to-3d/examples/jc-four-view.glb)
+was generated from the first four panels of the [turnaround sheet](../models/image-to-3d/examples/a62cab0c-2fb0-4dfb-af58-5516695a6785.png).
 
 The browser downloads the checked-in
-[`background-segmenter.json`](../site/assets/background-segmenter.json) from this
+[`background-segmenter.json`](../site/models/image-to-3d/background-segmenter.json) from this
 site and runs it locally. The segmentation MLP has 157 parameters; the depth MLP
 has 205. Both are trained on procedural shapes (including human-like silhouettes),
 synthetic backgrounds and depth profiles. JavaScript orchestrates
@@ -109,12 +118,12 @@ Regenerate the segmentation/depth training/validation/test pairs, models and fiv
 held-out synthetic demonstrations with:
 
 ```sh
-node scripts/train-background-segmenter.mjs
+node models/image-to-3d/train.mjs
 ```
 
 Generated pairs are written to the ignored `target/background-removal-data/`.
 The checked-in model and demonstration inputs, masks, cutouts and GLBs are under
-`site/assets/` and [`examples/image-to-3d/`](../examples/image-to-3d/). These five
+`site/models/image-to-3d/` and [`models/image-to-3d/examples/`](../models/image-to-3d/examples/). These five
 examples are procedural illustrations, not real-photo benchmarks.
 
 ## Saving and recovery

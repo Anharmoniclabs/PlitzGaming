@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { prepareImageImport } from '../site/studio-image-import.js';
+import { prepareImageImport } from '../site/studio/studio-image-import.js';
 import { MAX_IMAGE_SOURCE_BYTES, MAX_IMAGE_SOURCE_DIMENSION } from '../site/graphics/image-format.js';
 
 function pngHeader(width, height) {

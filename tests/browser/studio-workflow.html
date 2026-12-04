@@ -6,11 +6,11 @@
 <style>body{margin:0;background:#15191d;color:#eee;font:14px monospace}iframe{display:block;width:1440px;height:900px;border:0}pre{white-space:pre-wrap;margin:16px}</style>
 <pre id="result">Run node scripts/check-studio-workflow.mjs. The runner uses a fresh browser profile and an isolated local origin.</pre>
 <script type="module">
-import { createProject, makeObject } from '../../site/studio-model.js';
-import { createBrowserProjectStorage } from '../../site/studio-project-db.js';
-import { prepareImageImport } from '../../site/studio-image-import.js';
+import { createProject, makeObject } from '../../site/studio/studio-model.js';
+import { createBrowserProjectStorage } from '../../site/studio/studio-project-db.js';
+import { prepareImageImport } from '../../site/studio/studio-image-import.js';
 import { parseGltf } from '../../site/graphics/gltf.js';
-import { prepareMultiviewImages } from '../../site/multiview-images.js';
+import { prepareMultiviewImages } from '../../site/models/image-to-3d/multiview-images.js';
 const result = document.querySelector('#result');
 const checks = [];
 const savedKey = 'plitz.studio.projects.v1';
@@ -51,12 +51,12 @@ function setPosition(values) {
   values.forEach((value, axis) => change(doc().querySelector(`[data-vector="position"][data-axis="${axis}"]`), value));
 }
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-async function load() {
+async function load(path = '../../site/studio/index.html') {
   if (frame) frame.remove();
   frame = document.createElement('iframe');
   frame.title = 'Studio acceptance fixture';
   const loaded = new Promise(resolve => frame.addEventListener('load', resolve, { once: true }));
-  frame.src = '../../site/studio.html';
+  frame.src = path;
   document.body.prepend(frame);
   await loaded;
   await until(() => rows().length >= 3, 'Studio did not initialize its scene hierarchy');
@@ -105,7 +105,7 @@ async function checkReferenceOpenings() {
     }
     references[name] = canvas;
   }
-  const model = await (await fetch('/site/assets/background-segmenter.json')).json();
+  const model = await (await fetch('/site/models/image-to-3d/background-segmenter.json')).json();
   const { views } = await prepareMultiviewImages({ ...references, back: references.front, right: references.left }, model);
   const sample = (view, x, y) => view.mask[(y - view.bounds.y) * view.width + x - view.bounds.x];
   check(sample(views.front, 63, 63) === 255, 'An enclosed white detail was cut out of the opaque reference');
@@ -177,7 +177,9 @@ async function run() {
   const legacy = createProject('Legacy checkpoint');
   legacy.id = 'qa-legacy';
   localStorage.setItem(savedKey, JSON.stringify({ version: 1, activeId: legacy.id, projects: [legacy] }));
-  await load();
+  await load('../../site/studio.html?scene=legacy#bookmark');
+  check(win().location.pathname.endsWith('/studio/index.html') && win().location.search === '?scene=legacy' &&
+    win().location.hash === '#bookmark', 'Studio bookmark lost its route, query or fragment');
   check(el('project-switch').value === legacy.id, 'Legacy localStorage project was not migrated');
   checks.push('legacy project migration');
   rows()[0].click();
@@ -257,7 +259,7 @@ async function run() {
   select('Edited after save');
   checks.push('invalid project import leaves current scene intact');
 
-  const imageResponse = await fetch('/examples/image-to-3d/01-input.png');
+  const imageResponse = await fetch('/models/image-to-3d/examples/01-input.png');
   check(imageResponse.ok, 'Synthetic image-to-3D example is missing');
   await upload('asset-file', 'synthetic-example.png', await imageResponse.arrayBuffer(), 'image/png');
   await until(() => rows().some(node => node.textContent.includes('synthetic-example')), 'Synthetic image was not imported');
@@ -351,7 +353,7 @@ async function run() {
     'Reopening the source image retained references from a previous generation');
   checks.push('four-view reference isolation, mesh creation, textured GLB download, and undo');
 
-  const modelResponse = await fetch('/site/assets/studio/skinned-banner.glb');
+  const modelResponse = await fetch('/site/studio/assets/skinned-banner.glb');
   check(modelResponse.ok, 'Bundled glTF sample is missing');
   await upload('asset-file', 'skinned-banner.glb', await modelResponse.arrayBuffer(), 'model/gltf-binary');
   await until(() => rows().some(node => node.textContent.includes('skinned-banner')), 'Skinned GLB was not imported');
@@ -522,7 +524,7 @@ async function run() {
 
   const second = document.createElement('iframe');
   const secondLoaded = new Promise(resolve => second.addEventListener('load', resolve, { once: true }));
-  second.src = '../../site/studio.html';
+  second.src = '../../site/studio/index.html';
   document.body.append(second);
   await secondLoaded;
   await until(() => second.contentDocument.querySelectorAll('.object-row').length === rows().length, 'Second tab did not load');

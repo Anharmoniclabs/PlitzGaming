@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { createEngine } from '../site/engine.js';
+import { createEngine } from '../site/engine/api/engine.js';
 
 const ticks = 10_000;
 const controls = Buffer.alloc(ticks * 4);

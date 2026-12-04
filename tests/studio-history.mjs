@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHistory } from '../site/studio-history.js';
-import { createProject, makeObject } from '../site/studio-model.js';
+import { createHistory } from '../site/studio/studio-history.js';
+import { createProject, makeObject } from '../site/studio/studio-model.js';
 
 test('history groups a completed drag and restores its selection through undo and redo', () => {
   const project = createProject('Scene');

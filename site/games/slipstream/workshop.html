@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101719"><title>Track workshop · Plitz Arcade</title>
+  <link rel="stylesheet" href="./workshop.css">
+</head>
+<body>
+<header><a class="brand" href="./">PLITZ <span> / ARCADE</span></a><nav><a href="./">Race menu</a></nav></header>
+<main>
+  <div class="heading"><div><p class="eyebrow">Meridian Run · 3.60 km</p><h1>Track workshop</h1></div><button id="drive" class="primary" disabled>Save &amp; test drive</button></div>
+  <p class="intro">Place recharge pads along the circuit. The race loads your saved layout on this device.</p>
+  <div class="workspace">
+    <section class="map">
+      <div class="map-head"><h2>Recharge layout</h2><span id="count">Loading circuit</span></div>
+      <canvas id="layout" aria-label="Unrolled race circuit. Use the pad selector and position fields for keyboard editing."></canvas>
+      <p class="caption">Distance runs left to right. Click an empty lane to add a pad, or drag a selected pad to move it.</p>
+      <div class="tools"><button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button><button id="add" disabled>Add pad</button></div>
+    </section>
+    <section class="inspector">
+      <h2>Pad inspector</h2>
+      <fieldset id="config" disabled>
+        <label>Selected pad<select id="selector"></select></label>
+        <label>Distance along lap (m)<input id="s" type="number" min="0" max="3599.99" step=".01"></label>
+        <label>Lateral offset (m)<input id="lateral" type="number" min="-7.75" max="7.75" step=".01"></label>
+        <label>Half-width (m)<input id="halfWidth" type="number" min=".25" max="4" step=".01"></label>
+        <label>Recharge (%)<input id="charge" type="number" min="1" max="100" step="1"></label>
+        <button id="remove" type="button">Remove pad</button>
+      </fieldset>
+    </section>
+  </div>
+  <div class="files"><button id="save" disabled>Save layout</button><button id="export" disabled>Export pack</button><label class="button">Import pack<input type="file" id="import" accept=".pack,application/octet-stream" disabled></label><button id="defaults" disabled>Use original layout</button></div>
+  <p id="status" role="status" aria-live="polite">Starting the engine…</p>
+</main>
+<script type="module" src="./workshop.js"></script>
+</body>
+</html>

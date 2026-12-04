@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { processImageToCutout } from '../site/image-to-3d-orchestrator.js';
+import { processImageToCutout } from '../site/models/image-to-3d/image-to-3d-orchestrator.js';
 
-const model = JSON.parse(readFileSync(new URL('../site/assets/background-segmenter.json', import.meta.url)));
+const model = JSON.parse(readFileSync(new URL('../site/models/image-to-3d/background-segmenter.json', import.meta.url)));
 
 test('an existing transparent cutout retains dark opaque pixels and antialiased edges', () => {
   const width = 8;

@@ -12,7 +12,8 @@ const fixture = race ? '/tests/browser/slipstream-materials.html' : '/tests/brow
 const allowed = new Set([fixture, ...['material-renderer', 'gl-program', 'camera']
   .map(name => '/site/graphics/' + name + '.js')]);
 if (race) {
-  for (const file of ['engine.js','renderer.js','course-pack.js','engine.wasm','assets/pit-marker.pmsh','assets/meridian-sky.webp']) {
+  for (const file of ['engine/api/engine.js', 'engine/api/course-pack.js', 'engine.wasm',
+    'games/slipstream/renderer.js', 'games/slipstream/assets/pit-marker.pmsh', 'games/slipstream/assets/meridian-sky.webp']) {
     allowed.add('/site/' + file);
   }
 }
@@ -31,7 +32,7 @@ const server = createServer(async (req, res) => {
       const result = JSON.parse(body);
       res.writeHead(204).end();
       resolve(result);
-    } else if (req.method === 'GET' && (allowed.has(path) || (race && /^\/site\/graphics\/[a-z-]+\.js$/.test(path)))) {
+    } else if (req.method === 'GET' && (allowed.has(path) || (race && /^\/site\/(?:games\/slipstream\/)?graphics\/[a-z-]+\.js$/.test(path)))) {
       const file = await readFile(new URL(path.slice(1), root));
       res.setHeader('Content-Type', types[extname(path)] || 'application/octet-stream');
       res.end(file);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildMultiviewSurface } from '../site/multiview-mesh.js';
+import { buildMultiviewSurface } from '../site/models/image-to-3d/multiview-mesh.js';
 
 const height = 40;
 

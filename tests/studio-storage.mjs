@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createProject } from '../site/studio-model.js';
-import { createProjectStorage, STORAGE_KEY, RECOVERY_KEY } from '../site/studio-storage.js';
+import { createProject } from '../site/studio/studio-model.js';
+import { createProjectStorage, STORAGE_KEY, RECOVERY_KEY } from '../site/studio/studio-storage.js';
 
 function fixture() {
   const entries = new Map();

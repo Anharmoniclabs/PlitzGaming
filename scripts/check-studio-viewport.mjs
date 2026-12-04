@@ -8,7 +8,7 @@ import {extname, join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const fixture = '/tests/browser/studio-viewport.html';
-const allowed = new Set([fixture, '/site/studio-viewport.js', '/site/rig-engine.js', '/site/engine.wasm',
+const allowed = new Set([fixture, '/site/studio/studio-viewport.js', '/site/engine/api/rig-engine.js', '/site/engine.wasm',
   ...['material-renderer', 'gl-program', 'camera', 'prop-mesh', 'mesh', 'gltf', 'image-format']
     .map(name => '/site/graphics/' + name + '.js')]);
 const types = {'.html':'text/html', '.js':'text/javascript', '.wasm':'application/wasm', '.webp':'image/webp'};

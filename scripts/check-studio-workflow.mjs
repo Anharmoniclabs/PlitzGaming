@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const root = new URL('../', import.meta.url);
 const fixture = '/tests/browser/studio-workflow.html';
-const fixtureFiles = new Set([fixture, '/examples/image-to-3d/01-input.png']);
+const fixtureFiles = new Set([fixture, '/models/image-to-3d/examples/01-input.png']);
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.png': 'image/png', '.webp': 'image/webp' };
 const profile = await mkdtemp(join(tmpdir(), 'plitz-studio-'));
 const result = Promise.withResolvers();

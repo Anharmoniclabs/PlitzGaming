@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
-import {createEngine} from '../site/engine.js';
-import {createRenderer} from '../site/renderer.js';
-import {CHUNK,PIECES} from '../site/graphics/scene.js';
-import {LENGTH} from '../site/graphics/track.js';
+import {createEngine} from '../site/engine/api/engine.js';
+import {createRenderer} from '../site/games/slipstream/renderer.js';
+import {CHUNK,PIECES} from '../site/games/slipstream/graphics/scene.js';
+import {LENGTH} from '../site/games/slipstream/graphics/track.js';
 
 const bytes=await readFile(new URL('../site/engine.wasm',import.meta.url));
 

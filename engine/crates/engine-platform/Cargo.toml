@@ -1,0 +1,10 @@
+[package]
+name = "engine-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+engine-core = {path = "../../../games/slipstream/simulation"}
+libloading = "0.8"

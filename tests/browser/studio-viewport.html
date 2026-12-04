@@ -3,8 +3,8 @@
 <body><canvas id="test" style="width:800px;height:600px"></canvas><pre id="result">Running…</pre>
 <script type="module">
 async function run(){
- const {StudioViewport}=await import('/site/studio-viewport.js');
- const {createRigEngine}=await import('/site/rig-engine.js');
+ const {StudioViewport}=await import('/site/studio/studio-viewport.js');
+ const {createRigEngine}=await import('/site/engine/api/rig-engine.js');
 
  const canvas=document.getElementById('test');
  const errors=[];const viewport=new StudioViewport(canvas,{onError:error=>errors.push(String(error))});
