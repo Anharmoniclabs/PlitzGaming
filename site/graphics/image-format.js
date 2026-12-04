@@ -1,21 +1,32 @@
-export const MAX_IMAGE_BYTES = 256 * 1024;
+export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_IMAGE_DIMENSION = 4096;
 export const MAX_IMAGE_PIXELS = 16 * 1024 * 1024;
+export const MAX_IMAGE_SOURCE_BYTES = 64 * 1024 * 1024;
+export const MAX_IMAGE_SOURCE_DIMENSION = 16384;
+export const MAX_IMAGE_SOURCE_PIXELS = 32 * 1024 * 1024;
 
 // This is a bounded header preflight, not an image decoder. The host must still
 // decode the image successfully before committing an import.
-export function validateImageBytes(bytes, mime, { maxBytes = MAX_IMAGE_BYTES } = {}) {
+export function validateImageBytes(bytes, mime, {
+  maxBytes = MAX_IMAGE_BYTES,
+  maxDimension = MAX_IMAGE_DIMENSION,
+  maxPixels = MAX_IMAGE_PIXELS,
+} = {}) {
+  if (![maxBytes, maxDimension, maxPixels].every(value => Number.isSafeInteger(value) && value > 0)) {
+    throw new RangeError('Image validation limits must be positive safe integers.');
+  }
   if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > maxBytes) {
-    throw new RangeError(`Image asset must contain at most ${maxBytes / 1024} KiB of encoded image data.`);
+    const limit = maxBytes >= 1024 * 1024 ? `${maxBytes / (1024 * 1024)} MiB` : `${maxBytes / 1024} KiB`;
+    throw new RangeError(`Image asset must contain at most ${limit} of encoded image data.`);
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const textAt = (offset, text) => [...text].every((character, index) =>
     bytes[offset + index] === character.charCodeAt(0));
   const invalid = () => { throw new TypeError(`Invalid or truncated ${mime} image header.`); };
   const dimensions = (width, height) => {
-    if (!width || !height || width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION ||
-        width * height > MAX_IMAGE_PIXELS) {
-      throw new RangeError(`Image dimensions must be 1–${MAX_IMAGE_DIMENSION} pixels per side and at most ${MAX_IMAGE_PIXELS} pixels.`);
+    if (!width || !height || width > maxDimension || height > maxDimension ||
+        width * height > maxPixels) {
+      throw new RangeError(`Image dimensions must be 1–${maxDimension} pixels per side and at most ${maxPixels} pixels.`);
     }
     return { width, height };
   };

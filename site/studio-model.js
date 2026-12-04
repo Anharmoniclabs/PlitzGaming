@@ -1,7 +1,10 @@
 import { readProp } from './graphics/prop-mesh.js';
 import { validateImageBytes, MAX_IMAGE_BYTES } from './graphics/image-format.js';
 import { parseGltf, MAX_MODEL_BYTES } from './graphics/gltf.js';
-export { validateImageBytes, MAX_IMAGE_BYTES, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from './graphics/image-format.js';
+export {
+  validateImageBytes, MAX_IMAGE_BYTES, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS,
+  MAX_IMAGE_SOURCE_BYTES, MAX_IMAGE_SOURCE_DIMENSION, MAX_IMAGE_SOURCE_PIXELS,
+} from './graphics/image-format.js';
 export { MAX_MODEL_BYTES } from './graphics/gltf.js';
 
 export const PROJECT_VERSION = 1;
@@ -13,6 +16,13 @@ export const MAX_MESH_BYTES = 192 * 1024;
 // this cache by encoded bytes so drag edits do not repeatedly parse large GLBs.
 const modelValidationCache = new Map();
 let modelValidationBytes = 0;
+// Keep only validated dimensions, never decoded raster/byte buffers. Count two
+// bytes per string code unit conservatively, including MIME metadata, and evict
+// least-recently-used entries so abandoned projects cannot retain unbounded data.
+const MAX_IMAGE_CACHE_BYTES = 32 * 1024 * 1024;
+const MAX_IMAGE_CACHE_ENTRIES = 32;
+const imageValidationCache = new Map();
+let imageValidationBytes = 0;
 export const OBJECT_TYPES = Object.freeze({
   camera: { label: 'Camera', color: '#91a8ff' },
   light: { label: 'Sunlight', color: '#ffd36e' },
@@ -118,7 +128,7 @@ export function validateProject(value) {
       expandedModelVertices += model.stats.vertices;
       decodedTexturePixels += model.stats.texturePixels;
     } else if (object.type === 'image') {
-      const size = validateImageBytes(decodeBase64(asset.data), asset.mime);
+      const size = validatedImageMetadata(asset);
       decodedTexturePixels += size.width * size.height;
     }
     if (expandedModelVertices > 2_000_000 || decodedTexturePixels > 64 * 1024 * 1024) {
@@ -163,15 +173,30 @@ function validateAsset(type, asset) {
     throw new TypeError('Imported asset data is invalid.');
   }
   const maxBytes = type === 'model' ? MAX_MODEL_BYTES : type === 'mesh' ? MAX_MESH_BYTES : MAX_IMAGE_BYTES;
+  const sizeLimit = maxBytes >= 1024 * 1024 ? `${maxBytes / (1024 * 1024)} MiB` : `${maxBytes / 1024} KiB`;
   if (asset.data.length > Math.ceil(maxBytes / 3) * 4) {
-    throw new RangeError(`Imported ${type} exceeds the ${maxBytes / 1024} KiB size limit.`);
+    throw new RangeError(`Imported ${type} exceeds the ${sizeLimit} size limit.`);
   }
-  if (asset.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(asset.data)) {
+  if (asset.data.length % 4 !== 0) {
     throw new TypeError('Imported asset data is not valid base64.');
   }
   const padding = asset.data.endsWith('==') ? 2 : asset.data.endsWith('=') ? 1 : 0;
   if (asset.data.length / 4 * 3 - padding > maxBytes) {
-    throw new RangeError(`Imported ${type} exceeds the ${maxBytes / 1024} KiB size limit.`);
+    throw new RangeError(`Imported ${type} exceeds the ${sizeLimit} size limit.`);
+  }
+  if (type === 'image') {
+    if (asset.kind !== 'image' || !['image/png', 'image/jpeg', 'image/webp'].includes(asset.mime)) {
+      throw new TypeError('Image asset must be a PNG, JPEG, or WebP no larger than 8 MiB.');
+    }
+    // The identical immutable string and MIME already passed the full base64
+    // and image-header checks. Avoid scanning megabytes again on each edit.
+    // Type/byte limits above and aggregate project limits still run every time.
+    if (imageValidationCache.get(asset.data)?.mime === asset.mime) {
+      return { kind: 'image', mime: asset.mime, data: asset.data };
+    }
+  }
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(asset.data)) {
+    throw new TypeError('Imported asset data is not valid base64.');
   }
   if (type === 'model') {
     if (asset.kind !== 'gltf') throw new TypeError('Model asset must be a glTF or GLB file.');
@@ -185,11 +210,37 @@ function validateAsset(type, asset) {
     readProp(decodeBase64(asset.data));
     return { kind: 'pmsh', data: asset.data };
   }
-  if (asset.kind !== 'image' || !['image/png', 'image/jpeg', 'image/webp'].includes(asset.mime)) {
-    throw new TypeError('Image asset must be a PNG, JPEG, or WebP smaller than 256 KiB.');
-  }
-  validateImageBytes(decodeBase64(asset.data), asset.mime);
+  validatedImageMetadata(asset);
   return { kind: 'image', mime: asset.mime, data: asset.data };
+}
+
+// Called only after validateAsset has checked the type, byte budget and base64.
+// A cache hit must match both immutable payload and MIME; project-wide budgets
+// are still accumulated on every validation, including duplicate image objects.
+function validatedImageMetadata(asset) {
+  const existing = imageValidationCache.get(asset.data);
+  if (existing?.mime === asset.mime) {
+    imageValidationCache.delete(asset.data);
+    imageValidationCache.set(asset.data, existing);
+    return existing;
+  }
+  const metadata = validateImageBytes(decodeBase64(asset.data), asset.mime);
+  const keyBytes = (asset.data.length + asset.mime.length) * 2;
+  if (keyBytes > MAX_IMAGE_CACHE_BYTES) return metadata;
+  if (existing) {
+    imageValidationCache.delete(asset.data);
+    imageValidationBytes -= existing.keyBytes;
+  }
+  while (imageValidationCache.size && (imageValidationCache.size >= MAX_IMAGE_CACHE_ENTRIES ||
+      imageValidationBytes + keyBytes > MAX_IMAGE_CACHE_BYTES)) {
+    const oldest = imageValidationCache.keys().next().value;
+    imageValidationBytes -= imageValidationCache.get(oldest).keyBytes;
+    imageValidationCache.delete(oldest);
+  }
+  const result = { ...metadata, mime: asset.mime, keyBytes };
+  imageValidationCache.set(asset.data, result);
+  imageValidationBytes += keyBytes;
+  return result;
 }
 
 function parsedModel(data) {
@@ -243,7 +294,9 @@ function validateRigOverrides(type, overrides, asset) {
 function decodeBase64(value) {
   try {
     const decoded = atob(value);
-    return Uint8Array.from(decoded, character => character.charCodeAt(0));
+    const bytes = new Uint8Array(decoded.length);
+    for (let index = 0; index < decoded.length; index++) bytes[index] = decoded.charCodeAt(index);
+    return bytes;
   } catch {
     throw new TypeError('Imported asset data is not valid base64.');
   }
