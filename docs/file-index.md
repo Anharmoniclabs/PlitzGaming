@@ -63,6 +63,19 @@ Studio loads the inference code and weights from `site/models/image-to-3d/`. Tra
 | Foreground and depth networks · inference code and learned weights | [background-segmenter.js](../site/models/image-to-3d/background-segmenter.js) · [background-segmenter.json](../site/models/image-to-3d/background-segmenter.json) |
 | Image cutout, single-view relief and GLB packing | [image-to-3d-orchestrator.js](../site/models/image-to-3d/image-to-3d-orchestrator.js) |
 | Four-view image alignment, texture atlas and mesh reconstruction | [multiview-images.js](../site/models/image-to-3d/multiview-images.js) · [multiview-mesh.js](../site/models/image-to-3d/multiview-mesh.js) |
+| One-cell Colab training and model guide | [train-colab.ipynb](../models/image-to-3d/train-colab.ipynb) · [TRAINING.md](../models/image-to-3d/TRAINING.md) |
+| Python training dependencies | [requirements.txt](../models/image-to-3d/training/requirements.txt) |
+| Dataset preparation, revision pinning and bounded file reads | [prepare.py](../models/image-to-3d/training/prepare.py) · [hub.py](../models/image-to-3d/training/hub.py) |
+| Objaverse variants, TRELLIS and ShapeNet sources | [large_sources.py](../models/image-to-3d/training/large_sources.py) |
+| Scenario, Google, Smithsonian and NASA object sources | [scan_sources.py](../models/image-to-3d/training/scan_sources.py) |
+| 3D-FRONT and USDCraft scene sources | [scene_sources.py](../models/image-to-3d/training/scene_sources.py) |
+| Registered color, mask and depth rendering and OpenUSD conversion | [render_asset.py](../models/image-to-3d/training/render_asset.py) · [usd_mesh.py](../models/image-to-3d/training/usd_mesh.py) |
+| Foreground and depth fine-tuning, validation and browser weights export | [train_native.py](../models/image-to-3d/training/train_native.py) |
+| Dataset preparation and rendered depth regression tests | [test_prepare.py](../models/image-to-3d/training/test_prepare.py) · [test_render_asset.py](../models/image-to-3d/training/test_render_asset.py) |
+| Python and Studio JavaScript feature and prediction parity | [native-training-parity.py](../tests/native-training-parity.py) |
+| Pilot Studio character evaluation | [character-check.mjs](../models/image-to-3d/training/character-check.mjs) · [character-check.json](../models/image-to-3d/training/pilot/character-check.json) |
+| Pilot training comparison, candidate weights and measured results | [README.md](../models/image-to-3d/training/pilot/README.md) · [candidate.json](../models/image-to-3d/training/pilot/candidate.json) · [metrics.json](../models/image-to-3d/training/pilot/metrics.json) |
+| Pilot object manifest and pinned dataset revisions | [manifest.jsonl](../models/image-to-3d/training/pilot/manifest.jsonl) · [revisions.json](../models/image-to-3d/training/pilot/revisions.json) |
 | Synthetic training, evaluation and example generation | [train.mjs](../models/image-to-3d/train.mjs) |
 | Compatibility entry point for the training CLI | [train-background-segmenter.mjs](../scripts/train-background-segmenter.mjs) |
 | Held-out synthetic example 1 · input, mask, cutout, extrusion and depth mesh | [01-input.png](../models/image-to-3d/examples/01-input.png) · [01-ground-truth-mask.png](../models/image-to-3d/examples/01-ground-truth-mask.png) · [01-predicted-cutout.png](../models/image-to-3d/examples/01-predicted-cutout.png) · [01-extruded.glb](../models/image-to-3d/examples/01-extruded.glb) · [01-full3d.glb](../models/image-to-3d/examples/01-full3d.glb) |

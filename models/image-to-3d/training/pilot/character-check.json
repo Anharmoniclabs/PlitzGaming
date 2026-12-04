@@ -1,0 +1,135 @@
+{
+  "reference": "models/image-to-3d/examples/download-4/input-cutout.png",
+  "referenceSHA256": "46096bc7e4118a049e7ee30a0937776cfe75e43e4059d2e62b059861cbe5ea10",
+  "characters": 1,
+  "width": 341,
+  "height": 512,
+  "referenceForegroundPixels": 56648,
+  "backgroundVariants": 4,
+  "threshold": 0.5,
+  "method": "Use the bundled cutout alpha >= 128 as the silhouette reference. Composite straight source RGB over each background in sRGB byte space with round-to-nearest and set input alpha to 255. At native resolution, compare Studio foreground probabilities >= threshold and the repaired cutout alpha silhouette against that reference. IoU is foreground intersection pixels divided by union pixels.",
+  "backgrounds": {
+    "grayscaleLevels": {
+      "white": [
+        255
+      ],
+      "black": [
+        0
+      ],
+      "gray": [
+        128
+      ],
+      "checker": [
+        96,
+        192
+      ]
+    },
+    "checker": "32 by 32 pixel tiles starting with level 96 at the upper left."
+  },
+  "shipped": {
+    "sha256": "a50dcfc5b87af60b0a9f796336af08f5f4c2e948e443dd321500766d53cc5349",
+    "scores": {
+      "white": {
+        "raw": {
+          "intersection": 56631,
+          "union": 56648,
+          "iou": 0.9996999011439063
+        },
+        "repaired": {
+          "intersection": 56633,
+          "union": 56669,
+          "iou": 0.9993647320404454
+        }
+      },
+      "black": {
+        "raw": {
+          "intersection": 55463,
+          "union": 57304,
+          "iou": 0.9678730978640234
+        },
+        "repaired": {
+          "intersection": 55576,
+          "union": 57323,
+          "iou": 0.9695235769237479
+        }
+      },
+      "gray": {
+        "raw": {
+          "intersection": 56379,
+          "union": 56649,
+          "iou": 0.9952338081872584
+        },
+        "repaired": {
+          "intersection": 56387,
+          "union": 56678,
+          "iou": 0.9948657327358058
+        }
+      },
+      "checker": {
+        "raw": {
+          "intersection": 56320,
+          "union": 174591,
+          "iou": 0.3225824927974523
+        },
+        "repaired": {
+          "intersection": 56335,
+          "union": 174591,
+          "iou": 0.32266840787898576
+        }
+      }
+    }
+  },
+  "candidate": {
+    "sha256": "f14514e898fa8d4fb39f2db0d4ac6f11d6df4aee422021f0507d7f691db0231c",
+    "scores": {
+      "white": {
+        "raw": {
+          "intersection": 56499,
+          "union": 56648,
+          "iou": 0.9973697217907075
+        },
+        "repaired": {
+          "intersection": 56501,
+          "union": 56665,
+          "iou": 0.9971057972293302
+        }
+      },
+      "black": {
+        "raw": {
+          "intersection": 52256,
+          "union": 56660,
+          "iou": 0.922273208612778
+        },
+        "repaired": {
+          "intersection": 52443,
+          "union": 56683,
+          "iou": 0.9251980311557257
+        }
+      },
+      "gray": {
+        "raw": {
+          "intersection": 56129,
+          "union": 56648,
+          "iou": 0.990838158452196
+        },
+        "repaired": {
+          "intersection": 56150,
+          "union": 56680,
+          "iou": 0.9906492589978828
+        }
+      },
+      "checker": {
+        "raw": {
+          "intersection": 56105,
+          "union": 150712,
+          "iou": 0.3722663092520834
+        },
+        "repaired": {
+          "intersection": 56127,
+          "union": 150747,
+          "iou": 0.37232581742920257
+        }
+      }
+    }
+  }
+}

@@ -13,7 +13,7 @@ PlitzGaming is a Rust game engine with native and browser hosts. Slipstream is i
 | Graphics | [Shared graphics](site/graphics/) · [renderer guide](docs/material-renderer.md) | WebGL materials, cameras, meshes, glTF and image loading, and chunk residency |
 | Studio frontend | [Editor](site/studio/) · [source assets and design references](studio/) | Editor HTML, CSS, viewport, inspector, project storage, history, import and playtest |
 | Studio labs | [Navigation lab](site/studio/labs/navigation/) · [physics lab](site/studio/labs/physics/) | Editor tools for testing navigation and rigid-body physics |
-| Image-to-3D model | [Inference and weights](site/models/image-to-3d/) · [training, references and examples](models/image-to-3d/) | Foreground and depth networks, single-view and four-view mesh generation, and JC exports |
+| Image-to-3D model | [Inference and weights](site/models/image-to-3d/) · [Colab training](models/image-to-3d/train-colab.ipynb) · [references and examples](models/image-to-3d/) | Foreground and depth networks, single-view and four-view mesh generation, and JC exports |
 | Games | [Slipstream browser game](site/games/slipstream/) · [simulation and authored content](games/slipstream/) | Race UI, audio, track workshop, racing graphics, fixed-tick Rust simulation, course, missions and vehicle handling |
 | Verification | [Tests](tests/) · [build and check scripts](scripts/) · [benchmarks](benchmarks/) | Automated checks, launchers, archived benchmark packages and recorded runs |
 
@@ -60,7 +60,9 @@ Processing runs in the browser. Existing cutouts use their alpha channel.
 For opaque artwork, a 157-parameter pixel classifier estimates the foreground.
 The single-view path adds relief using a separate 205-parameter depth model.
 
-The checked-in weights are trained specifically for this prototype on generated
+To fine-tune these 362 parameters on real objects, open the notebook in Google Colab, select a GPU runtime and run its single cell. The cell detects the available GPU, downloads the selected objects, renders aligned color, mask and depth views, and exports weights in Studio’s JSON format. The guide covers dataset access, checkpoint recovery and evaluation. [Training notebook](models/image-to-3d/train-colab.ipynb) · [Training guide](models/image-to-3d/TRAINING.md) · [Four-source pilot and measured results](models/image-to-3d/training/pilot/README.md)
+
+Studio’s default weights were trained for this prototype on generated
 shape/background/depth pairs. Recreate the 320-pair train/validation/test set and
 models locally with Node.js 22 or newer:
 
