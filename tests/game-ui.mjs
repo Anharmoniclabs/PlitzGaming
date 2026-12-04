@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -44,11 +44,16 @@ test('localized player can drive, save, restore, finish and rematch using the Wa
   for (const name of ['game.js', 'engine.js', 'input.js', 'locale.js', 'audio.js', 'music.js', 'diagnostics.js', 'engine.wasm']) {
     await copyFile(join(source, name), join(dir, name));
   }
+  const raceDir = join(dir, 'games', 'slipstream');
+  await mkdir(raceDir, {recursive: true});
+  await copyFile(join(source, 'games', 'slipstream', 'game.js'), join(raceDir, 'game.js'));
   await writeFile(join(dir, 'package.json'), '{"type":"module"}');
-  await writeFile(join(dir, 'renderer.js'), `
+  await writeFile(join(raceDir, 'renderer.js'), `
     export function createRenderer() {
       return {
         render(snapshot) { globalThis.uiRenderedSnapshot = snapshot; },
+        setQuality() {},
+        recordFrame() {},
         trackPoint(t) { return { x: Math.cos(t * 2 * Math.PI), z: Math.sin(t * 2 * Math.PI) }; }
       };
     }

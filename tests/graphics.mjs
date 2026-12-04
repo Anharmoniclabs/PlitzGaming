@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {createEngine} from '../site/engine.js';
-import {buildTrack,LENGTH,roadPoint} from '../site/graphics/track.js';
-import {makeChunk,makePads,makeSignalParts} from '../site/graphics/scene.js';
-import {makeVehicle} from '../site/graphics/vehicle.js';
+import {buildTrack,LENGTH,roadPoint} from '../site/games/slipstream/track.js';
+import {makeChunk,makePads,makeSignalParts} from '../site/games/slipstream/scene.js';
+import {makeVehicle} from '../site/games/slipstream/vehicle.js';
 import {createSoftware} from '../site/graphics/software.js';
 
 const engine=await createEngine({bytes:await readFile(new URL('../site/engine.wasm',import.meta.url)),storage:null});
@@ -54,5 +54,27 @@ test('software rasterizer retains nearer opaque surfaces in either draw order',(
   for(const items of [[front,behind],[behind,front]]){
     renderer.render(cam,items,48,48);const i=4*(24*48+24);
     assert.ok(frame[i]>frame[i+2]+150);assert.equal(frame[i+3],255);
+  }
+});
+
+test('existing Slipstream module paths resolve to the game-owned implementations', async () => {
+  const previousImports = {
+    'renderer.js': ['createRenderer'],
+    'graphics/course-materials.js': ['makeCourseMaterials', 'makePitMaterial'],
+    'graphics/relay-gate.js': ['makeRelayGate'],
+    'graphics/rival-lod.js': ['makeRivalLights', 'rivalDetail'],
+    'graphics/scene.js': ['CHUNK', 'PIECES', 'makeChunk', 'makePads', 'makeShadow', 'makeSignalParts', 'padHalfWidth', 'padPaint'],
+    'graphics/track.js': ['LENGTH', 'buildTrack', 'roadPoint'],
+    'graphics/vehicle.js': ['makePlumes', 'makeVehicle'],
+  };
+
+  for (const [path, names] of Object.entries(previousImports)) {
+    const legacy = await import('../site/' + path);
+    const filename = path.split('/').pop();
+    const current = await import('../site/games/slipstream/' + filename);
+    for (const name of names) {
+      assert.ok(name in legacy, path + ': missing export ' + name);
+      assert.strictEqual(legacy[name], current[name]);
+    }
   }
 });
