@@ -27,13 +27,19 @@ See [the Studio workflow and supported formats](docs/studio.md) and [the 3D anim
 
 ### Local image-to-3D prototype
 
-Select an imported image in Studio to remove its background or create a textured
-closed mesh with predicted, variable front and back depth. Processing runs in the
-browser with no hosted inference. Two tiny task-specific MLPs predict per-pixel
-foreground and coarse depth. The segmentation MLP has 11 inputs and 157 parameters;
-the depth MLP has 14 inputs and 193 parameters, each with 12 ReLU hidden units.
-The JavaScript orchestrator applies the cutout and builds a closed, variable-depth
-GLB volume. The orchestrator is deterministic code, not a conversational model.
+In **Image to 3D**, use **Create single-view relief** for a front illustration.
+For a character turnaround, select the front image, supply matching left, back,
+and right images, and select **Create four-view mesh**. Studio fits the four
+silhouettes and projects the corresponding artwork onto one closed surface.
+Select the resulting model and use **Download model** to save its textured GLB.
+The [JC example](examples/image-to-3d/jc-four-view.glb) uses the first four
+orthographic panels of the [bundled turnaround](examples/image-to-3d/a62cab0c-2fb0-4dfb-af58-5516695a6785.png).
+
+![JC mesh viewed from four camera angles in Blender](examples/image-to-3d/jc-four-view-preview.png)
+
+Processing runs in the browser. Existing cutouts use their alpha channel.
+For opaque artwork, a 157-parameter pixel classifier estimates the foreground.
+The single-view path adds relief using a separate 205-parameter depth model.
 
 The checked-in weights are trained specifically for this prototype on generated
 shape/background/depth pairs. Recreate the 320-pair train/validation/test set and
@@ -50,7 +56,7 @@ synthetic test pixels, segmentation reports 98.86% balanced accuracy and 97.73%
 foreground IoU; depth has 0.0282 RMSE on synthetic targets. The samples now
 include human-like silhouettes, but these scores do **not** measure real-photo
 performance: the prototype may fail on photos, shadows, hair, or low-contrast
-subjects. Mesh depth follows a smooth silhouette profile with a restrained
+subjects. Single-view depth follows a smooth silhouette profile with a restrained
 learned correction to avoid the noisy relief seen in the prior render. It is
 still a coarse single-view approximation, not the hidden geometry of the object
 or a 1:1 reconstruction. Inspect real-image outputs before relying on them.
