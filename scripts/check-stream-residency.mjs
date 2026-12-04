@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createEngine } from "../site/engine.js";
 import { ChunkStream } from "../site/graphics/chunk-stream.js";
-import { buildTrack } from "../site/graphics/track.js";
-import { makeChunk, CHUNK, PIECES } from "../site/graphics/scene.js";
+import { buildTrack } from "../site/games/slipstream/track.js";
+import { makeChunk, CHUNK, PIECES } from "../site/games/slipstream/scene.js";
 
 const speedMetersPerSecond = 116;
 const laps = 3;

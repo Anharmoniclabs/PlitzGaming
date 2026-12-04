@@ -1,14 +1,13 @@
 # WebGL material renderer
 
-Import the renderer from `site/graphics/material-renderer.js`. Games supply meshes, textures and camera transforms in their own world units. They can use the renderer without loading WebAssembly or a game simulation.
+Import the browser graphics API from [`site/graphics/index.js`](../site/graphics/index.js). Games supply meshes, textures and camera transforms in their own world units. The renderer can draw a scene independently of WebAssembly and the game loop. The original [material module](../site/graphics/material-renderer.js) and [camera module](../site/graphics/camera.js) are also direct entry points.
 
 ## Draw a scene
 
 This example draws a lit triangle in a canvas with a 320 × 240 drawing buffer. The light and camera both face the front of the triangle. Keep the renderer and mesh when drawing subsequent frames.
 
 ```js
-import { MaterialRenderer } from './graphics/material-renderer.js';
-import { orthographicCameraMatrix, sunMatrix } from './graphics/camera.js';
+import { MaterialRenderer, orthographicCameraMatrix, sunMatrix } from './graphics/index.js';
 
 const canvas = document.querySelector('canvas');
 canvas.width = 320;

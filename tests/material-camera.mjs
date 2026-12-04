@@ -3,8 +3,8 @@ import test from 'node:test';
 import {
   modelMatrix, orthographicCameraMatrix, perspectiveCameraMatrix,
   projectOrthographic, sunMatrix, unprojectOrthographicPlane,
-} from '../site/graphics/camera.js';
-import {makeMaterialMesh} from '../site/graphics/material-renderer.js';
+  makeMaterialMesh,
+} from '../site/graphics/index.js';
 
 function clip(matrix, point) {
   return [0, 1, 2, 3].map(row =>

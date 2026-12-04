@@ -6,8 +6,9 @@
 <canvas id="viewport" width="128" height="128"></canvas>
 <pre id="result">Running</pre>
 <script type="module">
-import {MaterialRenderer, createMaterialPass} from '../../site/graphics/material-renderer.js';
-import {modelMatrix, orthographicCameraMatrix, sunMatrix} from '../../site/graphics/camera.js';
+import {
+  MaterialRenderer, createMaterialPass, modelMatrix, orthographicCameraMatrix, sunMatrix,
+} from '../../site/graphics/index.js';
 
 function check(condition, message) {
   if (!condition) throw new Error(message);

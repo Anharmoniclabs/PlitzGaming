@@ -1,10 +1,19 @@
 # PlitzGaming
 
-[Play Slipstream on ChatGPT Sites](https://plitz-slipstream.tamoencherchatv.chatgpt.site) · [Engine checkpoint](ENGINE-STATUS.md)
+[Play Slipstream on ChatGPT Sites](https://plitz-slipstream.tamoencherchatv.chatgpt.site) · [Source map](docs/architecture.md) · [Engine checkpoint](ENGINE-STATUS.md)
 
 ![Meridian Run starting grid rendered by PlitzGaming](docs/slipstream-grid.webp)
 
 PlitzGaming is a modular Rust game engine with native and WebAssembly hosts. Slipstream is its playable reference application. Its track, hovercraft and race rules exercise the engine alongside independent world-streaming, navigation, physics and networking examples.
+
+## Project layout
+
+| I want to inspect | Open |
+| --- | --- |
+| The graphics engine a new game can import | [Public graphics API](site/graphics/index.js) · [first rendered scene](docs/material-renderer.md) |
+| The actual driving rules | [Slipstream simulation in Rust](crates/engine-core/src/slipstream/mod.rs) |
+| How a frame gets from controls to the screen | [Game loop](site/games/slipstream/game.js) · [race renderer](site/games/slipstream/renderer.js) |
+| World loading, physics, tools or platform adapters | [Architecture and source map](docs/architecture.md) |
 
 ## Use an engine system independently
 
@@ -96,24 +105,6 @@ cargo run --locked --release -p engine-world --example stream_city
 ```
 
 The example streams neighboring blocks with multiple worker counts and checks shared seams, tick order and failed reload recovery.
-
-## Project layout
-
-| Directory | Responsibility |
-| --- | --- |
-| `crates/engine-kernels` | Rust reference operations, native assembly and target dispatch |
-| `crates/engine-core` | Authoritative game simulation and physics |
-| `crates/engine-runtime` | Timed mission rules, course validation, binary interchange, build-time cooking and runtime asset loading |
-| `crates/engine-physics` | Rapier-based 3D rigid-body physics lab |
-| `crates/engine-world` | Native procedural chunk generation, generational entities and tick-ordered streaming jobs |
-| `crates/engine-server` | Native server for multiplayer sessions |
-| `crates/engine-script` | Compiler and bounded evaluation of gameplay cue rules |
-| `crates/engine-animation` | Skeletal transforms, clip sampling and pose blending for the animated starting gantry |
-| `crates/engine-platform` | Native adapter probe and window presentation test |
-| `crates/engine-web` | Rust exports consumed by the WebAssembly adapter |
-| `site` | Browser player, renderer, interface and compiled engine |
-| `scripts` | Compile the browser module and exercise its game interface |
-| `.github/workflows` | Native Windows/Linux verification and WebAssembly integration testing |
 
 ## Author race cues
 
