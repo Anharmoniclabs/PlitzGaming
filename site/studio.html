@@ -29,12 +29,20 @@
     <input id="project-file" type="file" accept=".plitz,.json,application/json" hidden>
   </header>
 
+  <nav class="commandbar" aria-label="Editing commands">
+    <div class="command-group"><button id="undo" class="button" disabled title="Undo (Ctrl/Cmd+Z)">↶ Undo</button><button id="redo" class="button" disabled title="Redo (Ctrl/Cmd+Shift+Z)">↷ Redo</button><button id="duplicate-object" class="button" disabled title="Duplicate (Ctrl/Cmd+D)">Duplicate</button></div>
+    <div class="command-group"><button id="snap-toggle" class="button" aria-pressed="false" title="Snap transforms. Hold Shift while dragging for temporary snapping.">Snap</button><label class="sr-only" for="snap-step">Move snap step</label><select id="snap-step"><option value="0.1">0.1 m</option><option value="0.5">0.5 m</option><option value="1" selected>1 m</option></select><label class="sr-only" for="transform-axis">Transform axis</label><select id="transform-axis"><option value="free">Free axes</option><option value="x">X axis</option><option value="y">Y axis</option><option value="z">Z axis</option></select><button id="focus-selected" class="button" title="Focus selection (F)">Focus</button></div>
+    <div class="command-group command-end"><button id="rename-project" class="button">Rename project</button><button id="shortcuts-toggle" class="button">Shortcuts</button></div>
+  </nav>
+  <div id="recovery-banner" class="recovery-banner" role="status" hidden><span id="recovery-message"></span><button id="recovery-restore" class="button primary">Restore draft</button><button id="recovery-discard" class="button">Discard draft</button></div>
+
   <main id="editor" class="editor">
     <aside class="panel hierarchy" aria-label="Scene hierarchy">
       <div class="panel-heading"><div><span class="eyebrow">PROJECT</span><h1>Scene objects</h1></div><button id="add-object" class="icon-button accent" type="button" aria-label="Add cube">＋</button></div>
       <div class="scene-root"><span class="root-icon">◇</span><span id="scene-title">Scene</span><span class="root-count" id="object-count"></span></div>
+      <label class="search hierarchy-search"><input id="object-search" type="search" placeholder="Find objects…" aria-label="Find scene objects"></label>
       <ul id="object-list" class="object-list" role="listbox" aria-label="Objects in scene"></ul>
-      <p class="panel-hint">Select an object to edit it. Use the Move tool to drag it in the viewport.</p>
+      <p class="panel-hint">Q / W / E / R · Select / Move / Rotate / Scale<br>Alt + drag or right drag to pan · F to focus</p>
     </aside>
 
     <section class="viewport-panel" aria-label="Scene editor viewport">
@@ -65,17 +73,18 @@
         <canvas id="scene-canvas" tabindex="0" aria-label="Interactive game scene. Click to select; use the Move, Rotate, or Scale tool to edit objects."></canvas>
         <div id="playtest-hud" class="playtest-hud" hidden><strong>Playtest</strong><span>WASD / arrows to move · Space to jump · Esc to stop</span></div>
         <div class="axis-widget" aria-hidden="true"><span class="axis-x">X</span><span class="axis-y">Y</span><span class="axis-z">Z</span><i></i></div>
-        <div class="view-label" id="view-label">PERSPECTIVE · GRID 1 M</div>
+        <div class="view-label" id="view-label">ISOMETRIC · GRID 1 M</div>
       </div>
       <section class="asset-shelf" aria-labelledby="asset-heading">
         <div class="shelf-heading">
           <div class="shelf-title"><span class="shelf-icon">▱</span><h2 id="asset-heading">Asset library</h2></div>
           <label class="search"><span aria-hidden="true">⌕</span><input id="asset-search" type="search" placeholder="Search assets…" aria-label="Search assets"></label>
-          <button id="asset-import" class="button" type="button" title="Import cooked PM01 meshes or PNG, JPEG, and WebP textures">Import asset</button>
-          <span class="asset-note">PM01 meshes · image textures</span>
+          <button id="asset-import" class="button" type="button" title="Import textured glTF/GLB models, cooked meshes, or images">Import asset</button>
+          <button id="sample-model" class="button" type="button">Load rig sample</button>
+          <span class="asset-note">glTF / GLB · meshes · textures</span>
         </div>
         <div id="asset-list" class="asset-list"></div>
-        <input id="asset-file" type="file" accept=".pmsh,.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" hidden>
+        <input id="asset-file" type="file" accept=".glb,.gltf,.pmsh,.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" hidden>
       </section>
     </section>
 
@@ -97,9 +106,9 @@
             <label><span class="axis-y">Y</span><input data-vector="rotation" data-axis="1" type="number" step="0.1" aria-label="Rotation Y"></label>
             <label><span class="axis-z">Z</span><input data-vector="rotation" data-axis="2" type="number" step="0.1" aria-label="Rotation Z"></label>
             <span class="transform-label">Scale</span>
-            <label><span class="axis-x">X</span><input data-vector="scale" data-axis="0" type="number" min="0.01" max="1000" step="0.1" aria-label="Scale X"></label>
-            <label><span class="axis-y">Y</span><input data-vector="scale" data-axis="1" type="number" min="0.01" max="1000" step="0.1" aria-label="Scale Y"></label>
-            <label><span class="axis-z">Z</span><input data-vector="scale" data-axis="2" type="number" min="0.01" max="1000" step="0.1" aria-label="Scale Z"></label>
+            <label><span class="axis-x">X</span><input data-vector="scale" data-axis="0" type="number" min="0.01" max="1000" step="0.01" aria-label="Scale X"></label>
+            <label><span class="axis-y">Y</span><input data-vector="scale" data-axis="1" type="number" min="0.01" max="1000" step="0.01" aria-label="Scale Y"></label>
+            <label><span class="axis-z">Z</span><input data-vector="scale" data-axis="2" type="number" min="0.01" max="1000" step="0.01" aria-label="Scale Z"></label>
           </div>
         </details>
         <details open>
@@ -115,10 +124,30 @@
             <div><dt>Collision</dt><dd id="asset-detail-collision"></dd></div>
           </dl>
         </details>
+        <details id="rig-details" open hidden>
+          <summary>3D skeleton</summary>
+          <div class="animation-controls"><label class="range-field">Joint<select id="rig-joint"></select></label><span class="type-field">Parent <span id="rig-parent"></span></span><p id="rig-note"></p></div>
+          <div class="transform-grid">
+            <span class="transform-label">Position</span>
+            <label><span class="axis-x">X</span><input data-joint-vector="translation" data-axis="0" type="number" step="0.1" aria-label="Joint Position X"></label>
+            <label><span class="axis-y">Y</span><input data-joint-vector="translation" data-axis="1" type="number" step="0.1" aria-label="Joint Position Y"></label>
+            <label><span class="axis-z">Z</span><input data-joint-vector="translation" data-axis="2" type="number" step="0.1" aria-label="Joint Position Z"></label>
+            <span class="transform-label">Rotation °</span>
+            <label><span class="axis-x">X</span><input data-joint-vector="rotation" data-axis="0" type="number" step="1" aria-label="Joint Rotation ° X"></label>
+            <label><span class="axis-y">Y</span><input data-joint-vector="rotation" data-axis="1" type="number" step="1" aria-label="Joint Rotation ° Y"></label>
+            <label><span class="axis-z">Z</span><input data-joint-vector="rotation" data-axis="2" type="number" step="1" aria-label="Joint Rotation ° Z"></label>
+            <span class="transform-label">Scale</span>
+            <label><span class="axis-x">X</span><input data-joint-vector="scale" data-axis="0" type="number" step="0.1" aria-label="Joint Scale X"></label>
+            <label><span class="axis-y">Y</span><input data-joint-vector="scale" data-axis="1" type="number" step="0.1" aria-label="Joint Scale Y"></label>
+            <label><span class="axis-z">Z</span><input data-joint-vector="scale" data-axis="2" type="number" step="0.1" aria-label="Joint Scale Z"></label>
+          </div><div class="animation-controls"><button id="rig-reset" class="button" type="button">Reset selected joint</button></div>
+        </details>
         <details id="animation-details" hidden>
           <summary>Animation preview</summary>
           <div class="animation-controls">
             <p id="animation-description">Built-in two-joint semaphore rig.</p>
+            <label id="animation-clip-row" class="range-field" hidden>Animation clip<select id="animation-clip"></select></label>
+            <label class="visibility-field"><span>Loop clip</span><input id="animation-loop" type="checkbox" checked></label>
             <button id="animation-play" class="button" type="button" disabled>▶ Play preview</button>
             <label class="range-field"><span>Clip time <output id="animation-time-label">0.00 s</output></span><input id="animation-time" type="range" min="0" max="2" step="0.01" value="0" disabled></label>
             <label class="range-field"><span>Bind / clip blend <output id="animation-blend-label">100%</output></span><input id="animation-blend" type="range" min="0" max="1" step="0.01" value="1" disabled></label>
@@ -148,6 +177,11 @@
     </form>
   </dialog>
 
+  <dialog id="shortcuts-dialog" aria-labelledby="shortcuts-title">
+    <h2 id="shortcuts-title">Keyboard &amp; viewport</h2>
+    <dl class="shortcut-list"><dt>Q / W / E / R</dt><dd>Select, move, rotate, scale</dd><dt>X / Y / Z</dt><dd>Constrain an axis; repeat to release</dd><dt>Shift + drag</dt><dd>Snap: grid / 15° / 0.1 scale</dd><dt>Alt / right / middle drag</dt><dd>Pan the scene</dd><dt>Scroll / F</dt><dd>Zoom / focus selection</dd><dt>Ctrl/Cmd + Z</dt><dd>Undo</dd><dt>Ctrl/Cmd + Shift + Z</dt><dd>Redo</dd><dt>Ctrl/Cmd + D / S</dt><dd>Duplicate / save</dd><dt>Delete / Esc</dt><dd>Delete / cancel current drag</dd></dl>
+    <div class="dialog-actions"><button id="close-shortcuts" class="button primary">Done</button></div>
+  </dialog>
   <script type="module" src="./studio.js"></script>
 </body>
 </html>

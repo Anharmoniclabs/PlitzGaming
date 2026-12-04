@@ -1,0 +1,114 @@
+# Plitz Studio workflow
+
+Serve `site` with `python3 -m http.server 8080 --directory site`, then open
+`http://localhost:8080/studio.html`. Studio uses the engine's WebGL material renderer;
+its scene view is an isometric 3D camera and Map is an overhead camera.
+
+## Build and edit a scene
+
+Create a project, add primitives from the shelf, or choose **Import asset**.
+Select objects in the hierarchy or viewport. Search filters the hierarchy without
+changing selection. Inspector changes, adding/deleting objects, duplication,
+project rename and joint rest-pose edits share the undo history. Each pointer drag
+is one undo step; Esc, pointer cancellation and window blur cancel the preview.
+History is limited to 64 edits per project and is not persisted across reloads.
+
+| Control | Action |
+| --- | --- |
+| Q / W / E / R | Select / move / rotate / scale |
+| X / Y / Z | Constrain an axis; press again to release |
+| Shift while dragging | Snap position to selected grid, rotation to 15°, scale to 0.1 |
+| Snap button | Keep snapping enabled |
+| Alt, right or middle drag | Pan |
+| Scroll / F | Zoom / focus selected object |
+| Ctrl/Cmd+D | Duplicate |
+| Ctrl/Cmd+Z / Ctrl/Cmd+Shift+Z | Undo / redo |
+| Ctrl/Cmd+S | Save all open projects |
+| Delete / Esc | Delete selection / cancel drag |
+
+Shortcuts do not intercept ordinary text-field editing. Playtest locks authoring
+and restores the editor camera and selection when stopped. Its current player
+simulation supports primitive collisions, walking and jumping; imported models
+have no generated colliders.
+
+## Textured glTF and general 3D animation
+
+**Load rig sample** adds a textured three-joint banner to the current scene. It is
+a real GLB with weighted vertices, inverse bind matrices and a two-second rotation
+and translation clip. Generate the checked-in sample with
+`node scripts/create-studio-sample.mjs`.
+
+Import `.glb`, or `.gltf` whose buffers and images are embedded as data URIs. No
+static cooking step is needed for these Studio imports. Package external textures
+and buffers into a GLB before importing. The original `.pmsh` path still works.
+
+| Feature | Supported behavior |
+| --- | --- |
+| Geometry | Indexed or nonindexed triangle primitives, node hierarchies and local transforms |
+| Textures | Embedded PNG, JPEG and static WebP; base color factor/map, UVs and sampler settings |
+| Transparency | OPAQUE, MASK and BLEND; double-sided materials |
+| Skins | Arbitrary 3D joint hierarchies, inverse bind matrices, up to four weights per vertex |
+| Clips | Translation, quaternion rotation and scale; LINEAR, STEP and CUBICSPLINE |
+| Playback | Clip selection, scrubbing, play/pause, loop toggle, rest/clip blending |
+| Joint editing | Select an imported joint; edit rest position, Euler rotation and scale; undo/reset/save |
+
+Animation sampling runs in Rust through `site/rig-engine.js` and the rebuilt
+`site/engine.wasm`. The viewport applies skinning to retained mesh buffers and
+renders the resulting geometry in WebGL. The clip sampler does not fall back to
+JavaScript. Rest-pose edits retain the imported weights and inverse bind matrices;
+this intentionally changes the deformation. They do not rebind the mesh. Editing
+a joint switches the preview blend to its rest pose so the edit is visible.
+
+The importer explicitly rejects unsupported features rather than displaying a
+silently altered model. External URIs, compressed meshes/textures, morph targets,
+additional weight sets and required unsupported extensions are not supported.
+Normal, roughness/metalness and other PBR texture maps are outside this material
+path. New-bone construction, weight painting, retargeting, IK and clip keyframe
+authoring are not implemented. Images are textured planes, not photo-to-3D meshes.
+
+## Saving and recovery
+
+Save writes a validated project library to IndexedDB. Existing localStorage
+projects migrate on first use; the original bytes remain intact as a backup.
+Browsers without IndexedDB use the previous localStorage path and its smaller
+quota. An IndexedDB permission/open failure is shown instead of silently changing
+storage backends.
+
+Edits create a separate recovery draft after a short idle period. Reload offers
+**Restore draft** or **Discard draft** before overwriting a checkpoint. A manual
+save supersedes its older draft. Corrupt checkpoints, quota failures and stale-tab
+writes leave the prior stored data intact. IndexedDB writes compare revisions
+inside a transaction, so concurrent tabs cannot both replace the same observed
+checkpoint. A conflicting tab can export its work before reloading.
+
+Browser storage is local to this origin and device, and may be cleared by browser
+settings. Export `.plitz.json` for a portable copy containing the scene, imported
+assets and joint overrides. Import validates the entire candidate and decodes its
+images before changing the active project.
+
+Current bounded inputs: 20 projects, 256 scene objects per project, 8 MiB per glTF
+file, 16 MiB of encoded assets per project, 192 KiB per PM01 mesh, 256 KiB per image
+plane, and 4096 pixels per texture side. These are validation limits, not a promise
+of interactive performance at every maximum. The general rig engine and importer
+also bound node, joint, keyframe and geometry counts.
+
+## Verification
+
+```sh
+cargo test --locked -p engine-animation -p engine-web --release
+node scripts/build-web.mjs
+node --test tests/*.mjs
+node scripts/smoke-web.mjs
+node scripts/check-studio-workflow.mjs
+node scripts/check-studio-viewport.mjs
+node scripts/check-material-scene.mjs
+node scripts/check-material-scene.mjs --slipstream
+```
+
+The Studio browser fixture uses a fresh profile and real mouse/touch input. Set
+`CHROME_BIN` when Chrome is not on PATH. Its checks cover inspector operations,
+grouped transform undo, cancelled drags, save/edit/switch, playtest isolation,
+malformed imports, draft recovery, legacy migration, concurrent saves and projects
+larger than localStorage's usual quota. Model/rig tests cover actual Rust/WASM
+sampling and weighted deformation. Software-GPU checks do not qualify the user's
+physical GPU or establish a large-scene frame-rate claim.

@@ -6,9 +6,13 @@
 
 PlitzGaming is a modular Rust game engine with native and WebAssembly hosts. Slipstream is its playable reference application. Its track, hovercraft and race rules exercise the engine alongside independent world-streaming, navigation, physics and networking examples.
 
-## Plitz Studio prototype
+## Plitz Studio
 
-Open [Plitz Studio](site/studio.html) to create a separate blank or top-down project, arrange scene objects, inspect approximate bounds and collision behavior, edit transforms, and save projects in browser storage or export/import JSON. The asset shelf includes the built-in two-joint semaphore animation rig; its Inspector can play, scrub, and blend the existing Rust/WASM clip. Import PNG, JPEG, or WebP images as textured ground planes, or import cooked PM01 static meshes. Cook a static glTF/GLB first with `node scripts/cook-gltf.mjs model.gltf model.pmsh`; the current cooker does not support animated/skinned glTF or textured glTF materials. Image import is texture mapping, not photo-to-3D reconstruction, and the animation preview is not a general-purpose rig or clip authoring tool. The Tools menu lists Select, Move, Rotate, and Scale (Q/W/E/R); scale can be adjusted per axis in the Inspector. Playtest remains a lightweight walk-around simulation with WASD/arrow movement, jumping, and basic collisions against solid primitives. Studio projects are not yet compiled into playable games or connected to a general-purpose engine runtime.
+Open [Plitz Studio](site/studio.html) to build scenes in the WebGL viewport. Import self-contained textured **glTF/GLB** directly, including skinned meshes and animation clips, or load the included three-joint banner with **Load rig sample**. Select a model to play, scrub, loop, and blend its clips through the general Rust/WASM 3D sampler. The skeleton inspector edits imported joint rest transforms and saves those edits with the project.
+
+The editor includes object search, per-axis transforms, snapping, duplication, focus/pan/zoom, and undo/redo. Projects and recovery drafts use IndexedDB, with migration of existing localStorage saves. A failed import preserves the current scene; another tab cannot overwrite an observed newer checkpoint. Export `.plitz.json` files for portable backups.
+
+See [the Studio workflow and supported formats](docs/studio.md) and [the 3D animation engine](docs/3d-animation.md). This is an evolving editor: skin weights are imported, joint creation/weight painting and IK are not included, and its walk-around playtest is not a game packaging pipeline. The older static PM01 cooker remains available independently.
 
 ## Use an engine system independently
 
@@ -43,6 +47,7 @@ cargo test --locked --workspace --release
 node scripts/build-web.mjs
 node scripts/smoke-web.mjs
 node --test tests/*.mjs
+node scripts/check-studio-workflow.mjs
 node scripts/check-physics-lab.mjs
 node scripts/check-replay-parity.mjs
 ```
@@ -112,7 +117,7 @@ The example streams neighboring blocks with multiple worker counts and checks sh
 | `crates/engine-world` | Native procedural chunk generation, generational entities and tick-ordered streaming jobs |
 | `crates/engine-server` | Native server for multiplayer sessions |
 | `crates/engine-script` | Compiler and bounded evaluation of gameplay cue rules |
-| `crates/engine-animation` | Skeletal transforms, clip sampling and pose blending for the animated starting gantry |
+| `crates/engine-animation` | General 3D node hierarchies, quaternion clip sampling, pose blending and the original planar gantry rig |
 | `crates/engine-platform` | Native adapter probe and window presentation test |
 | `crates/engine-web` | Rust exports consumed by the WebAssembly adapter |
 | `site` | Browser player, renderer, interface and compiled engine |

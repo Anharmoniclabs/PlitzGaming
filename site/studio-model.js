@@ -1,11 +1,18 @@
 import { readProp } from './graphics/prop-mesh.js';
+import { validateImageBytes, MAX_IMAGE_BYTES } from './graphics/image-format.js';
+import { parseGltf, MAX_MODEL_BYTES } from './graphics/gltf.js';
+export { validateImageBytes, MAX_IMAGE_BYTES, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from './graphics/image-format.js';
+export { MAX_MODEL_BYTES } from './graphics/gltf.js';
 
 export const PROJECT_VERSION = 1;
 export const MAX_PROJECTS = 20;
 export const MAX_OBJECTS = 256;
-export const MAX_PROJECT_ASSET_DATA = 650_000;
-const MAX_MESH_BYTES = 192 * 1024;
-const MAX_IMAGE_BYTES = 256 * 1024;
+export const MAX_PROJECT_ASSET_DATA = 16 * 1024 * 1024;
+export const MAX_MESH_BYTES = 192 * 1024;
+// Project edits repeatedly validate the same immutable embedded model. Bound
+// this cache by encoded bytes so drag edits do not repeatedly parse large GLBs.
+const modelValidationCache = new Map();
+let modelValidationBytes = 0;
 export const OBJECT_TYPES = Object.freeze({
   camera: { label: 'Camera', color: '#91a8ff' },
   light: { label: 'Sunlight', color: '#ffd36e' },
@@ -17,6 +24,7 @@ export const OBJECT_TYPES = Object.freeze({
   rig: { label: 'Semaphore rig', color: '#f1bf68' },
   mesh: { label: 'Static mesh', color: '#90a9e8' },
   image: { label: 'Image texture', color: '#c58bd8' },
+  model: { label: 'glTF model', color: '#ffffff' },
 });
 
 export function createProject(name, template = 'blank') {
@@ -67,9 +75,21 @@ export function validateProject(value) {
     throw new TypeError('Project scene is invalid or exceeds the object limit.');
   }
   const ids = new Set();
+  let decodedTexturePixels = 0;
+  let expandedModelVertices = 0;
+  // Check the complete encoded budget before decoding even the first asset.
+  // A small compressed file may still have an enormous decoded image size;
+  // that independent budget is checked by validateImageBytes below.
   let totalAssetData = 0;
-  const objects = value.objects.map(object => {
-    if (!object || !Number.isSafeInteger(object.id) || object.id < 1 || ids.has(object.id)) {
+  for (const object of value.objects) {
+    if (typeof object?.asset?.data === 'string') totalAssetData += object.asset.data.length;
+    if (totalAssetData > MAX_PROJECT_ASSET_DATA) {
+      throw new RangeError('Imported assets exceed the project size limit.');
+    }
+  }
+  const objects = Array.from(value.objects, object => {
+    if (!object || !Number.isSafeInteger(object.id) || object.id < 1 ||
+        object.id >= Number.MAX_SAFE_INTEGER || ids.has(object.id)) {
       throw new TypeError('Scene object IDs must be unique positive integers.');
     }
     ids.add(object.id);
@@ -79,7 +99,7 @@ export function validateProject(value) {
     }
     const vector = (items, scale = false) => {
       if (!Array.isArray(items) || items.length !== 3 ||
-          !items.every(n => Number.isFinite(n) && Math.abs(n) <= 10000)) {
+          ![0, 1, 2].every(axis => Number.isFinite(items[axis]) && Math.abs(items[axis]) <= 10000)) {
         throw new TypeError('Scene transforms must contain three finite, bounded numbers.');
       }
       if (scale && items.some(n => n < 0.01 || n > 1000)) {
@@ -92,7 +112,18 @@ export function validateProject(value) {
       throw new TypeError('Scene object appearance is invalid.');
     }
     const asset = validateAsset(object.type, object.asset);
-    if (asset) totalAssetData += asset.data.length;
+    const rigOverrides = validateRigOverrides(object.type, object.rigOverrides, asset);
+    if (object.type === 'model') {
+      const model = parsedModel(asset.data);
+      expandedModelVertices += model.stats.vertices;
+      decodedTexturePixels += model.stats.texturePixels;
+    } else if (object.type === 'image') {
+      const size = validateImageBytes(decodeBase64(asset.data), asset.mime);
+      decodedTexturePixels += size.width * size.height;
+    }
+    if (expandedModelVertices > 2_000_000 || decodedTexturePixels > 64 * 1024 * 1024) {
+      throw new RangeError('Project exceeds its 2,000,000 model vertex or 64 megapixel texture budget.');
+    }
     return {
       id: object.id,
       type: object.type,
@@ -103,14 +134,15 @@ export function validateProject(value) {
       color: object.color,
       visible: object.visible,
       ...(asset ? { asset } : {}),
+      ...(rigOverrides ? { rigOverrides } : {}),
     };
   });
-  if (totalAssetData > MAX_PROJECT_ASSET_DATA) {
-    throw new RangeError('Imported assets exceed the project size limit.');
-  }
   const nextObjectId = Number.isSafeInteger(value.nextObjectId) && value.nextObjectId > 0
     ? Math.max(value.nextObjectId, ...objects.map(object => object.id + 1), 1)
     : Math.max(...objects.map(object => object.id + 1), 1);
+  if (nextObjectId >= Number.MAX_SAFE_INTEGER) {
+    throw new RangeError('Scene object IDs are exhausted.');
+  }
   return {
     version: PROJECT_VERSION,
     id: typeof value.id === 'string' && value.id.trim() && value.id.length <= 100 ? value.id : makeId(),
@@ -122,29 +154,91 @@ export function validateProject(value) {
 }
 
 function validateAsset(type, asset) {
-  if (type !== 'mesh' && type !== 'image') {
+  if (type !== 'mesh' && type !== 'image' && type !== 'model') {
     if (asset !== undefined) throw new TypeError('Only imported assets may include asset data.');
     return null;
   }
   if (!asset || typeof asset !== 'object' || typeof asset.data !== 'string' ||
-      asset.data.length === 0 || asset.data.length % 4 !== 0 ||
-      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(asset.data)) {
+      asset.data.length === 0) {
     throw new TypeError('Imported asset data is invalid.');
   }
-  const bytes = decodeBase64(asset.data);
+  const maxBytes = type === 'model' ? MAX_MODEL_BYTES : type === 'mesh' ? MAX_MESH_BYTES : MAX_IMAGE_BYTES;
+  if (asset.data.length > Math.ceil(maxBytes / 3) * 4) {
+    throw new RangeError(`Imported ${type} exceeds the ${maxBytes / 1024} KiB size limit.`);
+  }
+  if (asset.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(asset.data)) {
+    throw new TypeError('Imported asset data is not valid base64.');
+  }
+  const padding = asset.data.endsWith('==') ? 2 : asset.data.endsWith('=') ? 1 : 0;
+  if (asset.data.length / 4 * 3 - padding > maxBytes) {
+    throw new RangeError(`Imported ${type} exceeds the ${maxBytes / 1024} KiB size limit.`);
+  }
+  if (type === 'model') {
+    if (asset.kind !== 'gltf') throw new TypeError('Model asset must be a glTF or GLB file.');
+    parsedModel(asset.data);
+    return { kind: 'gltf', data: asset.data };
+  }
   if (type === 'mesh') {
-    if (asset.kind !== 'pmsh' || bytes.length > MAX_MESH_BYTES) {
+    if (asset.kind !== 'pmsh') {
       throw new TypeError('Static mesh asset must be a supported PM01 file smaller than 192 KiB.');
     }
-    readProp(bytes);
+    readProp(decodeBase64(asset.data));
     return { kind: 'pmsh', data: asset.data };
   }
-  if (asset.kind !== 'image' || !['image/png', 'image/jpeg', 'image/webp'].includes(asset.mime) ||
-      bytes.length > MAX_IMAGE_BYTES) {
+  if (asset.kind !== 'image' || !['image/png', 'image/jpeg', 'image/webp'].includes(asset.mime)) {
     throw new TypeError('Image asset must be a PNG, JPEG, or WebP smaller than 256 KiB.');
   }
+  validateImageBytes(decodeBase64(asset.data), asset.mime);
   return { kind: 'image', mime: asset.mime, data: asset.data };
 }
+
+function parsedModel(data) {
+  if (modelValidationCache.has(data)) return modelValidationCache.get(data);
+  const model = parseGltf(decodeBase64(data));
+  while (modelValidationCache.size &&
+      (modelValidationBytes + data.length > MAX_PROJECT_ASSET_DATA || modelValidationCache.size >= 8)) {
+    const oldest = modelValidationCache.keys().next().value;
+    modelValidationCache.delete(oldest);
+    modelValidationBytes -= oldest.length;
+  }
+  modelValidationCache.set(data, model);
+  modelValidationBytes += data.length;
+  return model;
+}
+
+function validateRigOverrides(type, overrides, asset) {
+  if (overrides === undefined) return null;
+  if (type !== 'model' || !Array.isArray(overrides)) {
+    throw new TypeError('Only model assets may include a joint pose override array.');
+  }
+  const model = parsedModel(asset.data);
+  const joints = new Set(model.skins.flatMap(skin => skin.joints));
+  if (overrides.length > joints.size) throw new RangeError('Joint pose overrides exceed the model joint count.');
+  const seen = new Set();
+  return Array.from(overrides, override => {
+    if (!override || !Number.isSafeInteger(override.node) || !joints.has(override.node) || seen.has(override.node)) {
+      throw new TypeError('Joint pose overrides must reference unique skin joint nodes.');
+    }
+    seen.add(override.node);
+    const bounded = (value, size, name, min, max) => {
+      if (!Array.isArray(value) || value.length !== size ||
+          !Array.from({ length: size }, (_, i) => value[i]).every(n => Number.isFinite(n) && n >= min && n <= max)) {
+        throw new TypeError('Joint ' + name + ' contains invalid or out-of-range values.');
+      }
+      return [...value];
+    };
+    const rotation = bounded(override.rotation, 4, 'rotation', -10000, 10000);
+    const length = Math.hypot(...rotation);
+    if (length < 1e-8) throw new TypeError('Joint rotation cannot be a zero quaternion.');
+    return {
+      node: override.node,
+      translation: bounded(override.translation, 3, 'translation', -10000, 10000),
+      rotation: rotation.map(value => value / length),
+      scale: bounded(override.scale, 3, 'scale', 0.01, 1000),
+    };
+  });
+}
+
 
 function decodeBase64(value) {
   try {
@@ -160,7 +254,7 @@ export function validateProjectStore(value) {
       !Array.isArray(value.projects) || value.projects.length > MAX_PROJECTS) {
     throw new TypeError('Saved project library is invalid.');
   }
-  const projects = value.projects.map(validateProject);
+  const projects = Array.from(value.projects, validateProject);
   if (new Set(projects.map(project => project.id)).size !== projects.length) {
     throw new TypeError('Saved project IDs must be unique.');
   }

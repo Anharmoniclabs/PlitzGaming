@@ -1,6 +1,7 @@
 //! Allocation-free planar skeletal poses. Angles are radians, distances use the
 //! asset's local units, and every parent must precede its children.
 use std::f32::consts::{PI, TAU};
+pub mod spatial;
 pub type Point = [f32; 2];
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Transform {

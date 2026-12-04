@@ -52,6 +52,10 @@ jobs:
         run: node scripts/check-stream-residency.mjs
       - name: Test the browser adapter, game UI and graphics
         run: node --test tests/*.mjs
+      - name: Exercise Studio authoring, recovery and imported rigs in Chrome
+        run: node scripts/check-studio-workflow.mjs
+      - name: Verify textured 3D skinning and material pixels in Studio
+        run: node scripts/check-studio-viewport.mjs
       - name: Render the material fixture and verify pixels after context restoration
         run: node scripts/check-material-scene.mjs
       - name: Render the racing reference application with the shared material pass

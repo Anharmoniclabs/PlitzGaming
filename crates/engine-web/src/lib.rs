@@ -2,6 +2,7 @@
 //! copies import/export buffers and reads render snapshots. Each native thread or
 //! WebAssembly instance owns a separate host, so callers never share a mutable game.
 mod animation;
+mod rig_host;
 mod nav_host;
 mod physics_lab;
 mod script_host;
