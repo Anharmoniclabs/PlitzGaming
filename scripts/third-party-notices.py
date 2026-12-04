@@ -70,6 +70,9 @@ def cargo_notices(packages):
     body.append("Text index")
     for text, number in ids.items():
         body.extend(["", f"[{number:03}]", text])
+    body.extend(["Meshoptimizer 0.23.0 (browser decoder and offline encoder)",
+                 "https://github.com/zeux/meshoptimizer/tree/v0.23",
+                 (SITE / "graphics/vendor/meshoptimizer-LICENSE.md").read_text().rstrip()])
     return ("\n".join(body) + "\n").encode()
 
 

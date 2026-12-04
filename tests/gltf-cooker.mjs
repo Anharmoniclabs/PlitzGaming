@@ -63,3 +63,35 @@ test('shipped pit marker matches its authored glTF byte for byte and detects dam
  const bad=Buffer.from(cooked);bad[bad.length-1]^=1;assert.throws(()=>readProp(bad));
  assert.throws(()=>readProp(cooked.subarray(0,14)));
 });
+
+test('packed and expanded prop formats produce identical renderer input in its original draw order', async()=>{
+  const {decodeProp}=await import('../site/graphics/prop-mesh.js');
+  const source=await readFile(new URL('../assets/props/pit-marker.gltf',import.meta.url));
+  const baseline=await readFile(new URL('../site/assets/pit-marker.pmsh',import.meta.url));
+  const optimized=await readFile(new URL('../site/assets/pit-marker.meshopt.pmsh',import.meta.url));
+  assert.deepEqual(await cookGltf(source,'.',{meshopt:true}),optimized);
+  assert.deepEqual(await decodeProp(optimized),readProp(baseline));
+  assert.ok(optimized.length<baseline.length);
+  const {doc,binary}=fixture();
+  assert.deepEqual(await cookGltf(Buffer.from(JSON.stringify(doc)),'.',{meshopt:true}),
+                   await cookGltf(toGlb(doc,binary),'.',{meshopt:true}));
+  const bounds=Buffer.from(optimized);bounds.writeUInt32LE(0xffffffff,12);
+  await assert.rejects(()=>decodeProp(bounds),/payload/);
+  for(const invalid of [optimized.subarray(0,27),optimized.subarray(0,-1)]){
+    await assert.rejects(()=>decodeProp(invalid),/Invalid PM02/);
+  }
+  const damage=Buffer.from(optimized);damage[damage.length-1]^=1;
+  await assert.rejects(()=>decodeProp(damage),/payload/);
+});
+
+test('both browser asset selections download and return the marker from the requested pack', async t=>{
+  const {loadPitMarker}=await import('../site/graphics/prop-mesh.js');
+  const seen=[];
+  t.mock.method(globalThis,'fetch',async url=>{
+    seen.push(url.pathname.split('/').pop());
+    return new Response(await readFile(url));
+  });
+  const legacy=await loadPitMarker(),packed=await loadPitMarker({meshopt:true});
+  assert.deepEqual(seen,['pit-marker.pmsh','pit-marker.meshopt.pmsh']);
+  assert.deepEqual(packed,legacy);
+});

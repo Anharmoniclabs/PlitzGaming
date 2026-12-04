@@ -94,7 +94,7 @@ export function createRenderer(canvas,engine) {
  function restored(){if(!disposed){backend?.dispose();open();if(skyImage)backend.setSkyImage(skyImage);}}
  open();
  // Transfer the authored prop once, off the render loop. Its immutable mesh survives a context rebuild.
- const assetsReady=typeof location==='undefined'?Promise.resolve(false):loadPitMarker().then(mesh=>{
+ const assetsReady=typeof location==='undefined'?Promise.resolve(false):loadPitMarker({meshopt:new URLSearchParams(location.search).get('propPack')==='meshopt'}).then(mesh=>{
    if(!disposed)pitMesh=mesh;
    return !disposed;
  }).catch(error=>{console.warn('Trackside asset unavailable.',error);return false;});
