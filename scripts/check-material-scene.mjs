@@ -9,7 +9,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 
 const race = process.argv.includes('--slipstream');
 const fixture = race ? '/tests/browser/slipstream-materials.html' : '/tests/browser/material-scene.html';
-const allowed = new Set([fixture, ...['index', 'material-renderer', 'gl-program', 'camera']
+const allowed = new Set([fixture, ...['index', 'resolution', 'material-renderer', 'gl-program', 'camera']
   .map(name => '/site/graphics/' + name + '.js')]);
 if (race) {
   for (const name of ['renderer','course-materials','relay-gate','rival-lod','scene','track','vehicle']) {

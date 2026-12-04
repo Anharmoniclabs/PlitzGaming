@@ -8,6 +8,7 @@ PlitzGaming has three kinds of code. **Engine services** perform jobs that games
 | --- | --- | --- |
 | How a scene gets drawn | [Public browser graphics API](../site/graphics/index.js) · [draw a triangle](material-renderer.md) | Accepts a mesh, material, light and camera from any browser game. |
 | Lighting, textures and shadows | [Material renderer](../site/graphics/material-renderer.js) | Uploads meshes and textures, draws directional shadows and draws the scene. The game owns its asset handles and releases them when finished. |
+| View resolution | [Display policy](../site/graphics/resolution.js) | Fits a drawing buffer to the device and adjusts pixel count from measured frame time. Games supply their own timing and quality preferences. |
 | Cameras and picking | [Camera math](../site/graphics/camera.js) · [picking test](../tests/material-camera.mjs) | Projects world points onto the screen and maps a screen position back onto a plane. A game chooses the actual camera position. |
 | Contacts, joints or ray picking | [Rigid-body physics](../crates/engine-physics/src/lib.rs) | Wraps Rapier for 3D bodies. The browser physics lab exercises this service. |
 | World loading and routes | [World](../crates/engine-world/src/lib.rs) · [navigation](../crates/engine-world/src/navigation.rs) | Loads chunks on native workers, tracks their lifetime, and finds routes through an occupancy grid. |

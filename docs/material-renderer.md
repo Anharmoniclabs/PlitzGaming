@@ -36,6 +36,36 @@ A mesh can also supply vertex colors and UVs. Pass a decoded image or canvas to 
 
 Use `projectOrthographic` and `unprojectOrthographicPlane` for screen-space picking with the drawing camera. Convert pointer coordinates into drawing-buffer pixels first. The inverse intersects a constant-Z plane and returns `null` if the view is parallel to it. Perspective hosts can use `perspectiveCameraMatrix` with their own view basis and clipping distances.
 
+## Drawing resolution
+
+The [public graphics API](../site/graphics/index.js) exports three functions for sizing a canvas. The host supplies CSS dimensions and performs the resize so that input coordinates and simulation units stay independent of drawing resolution.
+
+```js
+import { createFrameBudget, drawingBufferLimits, fitDrawingBuffer } from './graphics/index.js';
+
+const budget = createFrameBudget();
+let limits = drawingBufferLimits(gl);  // Refresh when WebGL restores the context.
+function resizeForFrame(elapsedMs, mode) {
+  if (mode === 'auto') budget.record(elapsedMs);
+  const [width, height] = fitDrawingBuffer(
+    canvas.clientWidth, canvas.clientHeight, window.devicePixelRatio,
+    mode, 'webgl', budget.scale, limits,
+  );
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+}
+```
+
+- **Adaptive** (`auto`) follows pixel density and lowers resolution after sustained slow frames. Its slower recovery avoids resizing the buffer repeatedly near the timing threshold. A host can supply its own `slowMs`, `fastMs` and `minScale` to the budget, and optional `maxWidth`, `maxHeight` and `maxDpr` to the fit function.
+- **UHD** (`uhd`) fits a 3840 × 2160 box in landscape, or its transpose in portrait. A 16:9 view on a capable device draws 8.29 million pixels even on a smaller CSS canvas.
+- **Performance** (`perf`) caps a WebGL view at 1600 × 900 and a CPU view at 860 × 484. Pass `canvas2d` for CPU rendering and `drawingBufferLimits(null)` when there is no GPU context.
+
+All three modes preserve aspect ratio up to integer rounding and respect hardware limits. Reset the frame budget when the mode or backend changes. The browser reference player accepts `?quality=auto`, `?quality=uhd` and `?quality=perf`.
+
+## Distant textures
+
+Choose `renderer.texture(source, {mipmaps: true})` for images that shrink on screen. The renderer prepares successively smaller versions on first use and blends between levels to reduce distant shimmer. Raw material-pass callers can supply `{source, mipmaps: true}`. The optional item setting `sampleAtlas` overrides that choice for an individual draw, including when two items use the same texture. WebGL 1 uses linear filtering for textures with a non-power-of-two edge. In a packed atlas, pad tiles at bake time to prevent adjacent colors bleeding together at a distance.
+
 ## Resource ownership
 
 Keep mesh and texture handles while their contents are in use. Call `renderer.updateTexture(handle, source)` after replacing a texture's pixels. Call `renderer.release(handle)` when evicting an asset, and `renderer.dispose()` when closing the scene. The canvas wrapper handles WebGL context restoration and uploads retained CPU handles again on the next draw. A host that already owns its WebGL context can instead construct a pass with `createMaterialPass(gl, options)` and recreate it when the host restores its context.

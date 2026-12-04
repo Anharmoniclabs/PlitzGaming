@@ -261,6 +261,7 @@ function frame(stamp) {
   const workStart = diagnostics.begin();
   now = stamp / 1000;
   const elapsed = Math.max(0, Math.min(.2, now - (lastFrame ?? now)));
+  if (lastFrame !== undefined) renderer.recordFrame((now - lastFrame) * 1000);
   lastFrame = now;
   const action = input.poll();
   displayedEvents = 0;
@@ -363,6 +364,7 @@ async function boot() {
     engine = await createEngine();
     engine.reset(seed); latest = engine.snapshot();
     renderer = createRenderer($('world'),engine);
+    renderer.setQuality(new URLSearchParams(globalThis.location?.search).get('quality'));
     drawMap();
     setRecordCategory(); syncModeLabels();
     transition('menu',false);

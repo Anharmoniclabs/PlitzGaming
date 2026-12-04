@@ -23,7 +23,7 @@ function padTexture(owner, width) {
     brush.closePath();
     brush.fill();
   }
-  return {source};
+  return {source, mipmaps: true};
 }
 
 function padMesh(track, pad, halfWidth) {

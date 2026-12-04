@@ -88,6 +88,10 @@ void main() {
     gl_FragColor = vec4(floor(scaled)/255.0, fract(scaled), 0.0, 1.0);
 }`;
 
+function isPowerOfTwo(size) {
+    return Number.isInteger(size) && size > 0 && (size & (size - 1)) === 0;
+}
+
 function textureSettings(gl, filter) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
@@ -194,7 +198,7 @@ export function createMaterialPass(gl, {shadowSize = 1024} = {}) {
         }
         const image = images.get(handle);
         if (image) {
-            gl.deleteTexture(image);
+            gl.deleteTexture(image.texture);
             images.delete(handle);
         }
     }
@@ -227,25 +231,51 @@ export function createMaterialPass(gl, {shadowSize = 1024} = {}) {
         dispose();
         throw error;
     }
-    const uintIndices = typeof gl.texStorage2D === 'function' || !!gl.getExtension('OES_element_index_uint');
+    const webgl2 = typeof gl.texStorage2D === 'function';
+    const uintIndices = webgl2 || !!gl.getExtension('OES_element_index_uint');
     const stats = {drawCalls:0, shadowDrawCalls:0, triangles:0, shadowTriangles:0, shadowSize:target.size};
 
     function uploadTexture(handle) {
-        if (!handle) return whiteTexture;
-        if (images.has(handle)) return images.get(handle);
-        const image = gl.createTexture();
-        if (!image) throw new Error('Could not allocate a material texture.');
+        const texture = gl.createTexture();
+        if (!texture) throw new Error('Could not allocate a material texture.');
         try {
-            gl.bindTexture(gl.TEXTURE_2D,image);
+            gl.bindTexture(gl.TEXTURE_2D,texture);
             gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
             gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
-            gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,handle.source);
+            const source = handle.source;
+            gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
             textureSettings(gl,gl.LINEAR);
+            // HTML image/video layout sizes can differ from the pixels uploaded.
+            const width = source.naturalWidth ?? source.videoWidth ?? source.displayWidth ?? source.width;
+            const height = source.naturalHeight ?? source.videoHeight ?? source.displayHeight ?? source.height;
+            const image = {texture, canMipmap:webgl2 || (isPowerOfTwo(width) && isPowerOfTwo(height)),
+                hasMipmaps:false, minFilter:gl.LINEAR};
             images.set(handle,image);
             return image;
         } catch (error) {
-            gl.deleteTexture(image);
+            gl.deleteTexture(texture);
             throw error;
+        }
+    }
+
+    function bindTexture(handle, sampleAtlas) {
+        if (!handle) {
+            gl.bindTexture(gl.TEXTURE_2D,whiteTexture);
+            return;
+        }
+        const image = images.get(handle) || uploadTexture(handle);
+        gl.bindTexture(gl.TEXTURE_2D,image.texture);
+        const mipmapped = image.canMipmap && (sampleAtlas ?? handle.mipmaps);
+        const filter = mipmapped ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR;
+        if (mipmapped && !image.hasMipmaps) {
+            gl.generateMipmap(gl.TEXTURE_2D);
+            image.hasMipmaps = true;
+        }
+        // MIN_FILTER belongs to the texture in WebGL 1. Apply each material's
+        // choice even when a previous draw used the same handle.
+        if (image.minFilter !== filter) {
+            gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,filter);
+            image.minFilter = filter;
         }
     }
 
@@ -306,7 +336,7 @@ export function createMaterialPass(gl, {shadowSize = 1024} = {}) {
         }
         gl.uniformMatrix4fv(program.uModel,false,model);
         gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D,uploadTexture(texture));
+        bindTexture(texture,item.sampleAtlas);
         gl.uniform1f(program.uUsesImage,texture ? 1 : 0);
         const cutoff = typeof item.cutout === 'number' ? item.cutout : (item.cutout ? 0.10 : 0.001);
         gl.uniform1f(program.uCutoff,isShadow ? (item.shadowCutoff ?? Math.max(cutoff,0.32)) : cutoff);
@@ -454,7 +484,7 @@ export class MaterialRenderer {
     get ready() { return !!this.backend && !this.disposed && !this.gl.isContextLost(); }
     get stats() { return this.backend?.stats || null; }
     mesh(data) { return makeMaterialMesh(data); }
-    texture(source) { return {source}; }
+    texture(source, {mipmaps = false} = {}) { return {source, mipmaps}; }
     updateTexture(handle,source) {
         this.release(handle);
         handle.source = source;
