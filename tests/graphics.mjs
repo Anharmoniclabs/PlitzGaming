@@ -2,11 +2,11 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
-import {createEngine} from '../site/engine.js';
-import {buildTrack,LENGTH,roadPoint} from '../site/graphics/track.js';
-import {makeChunk,makePads,makeSignalParts} from '../site/graphics/scene.js';
-import {makeVehicle} from '../site/graphics/vehicle.js';
-import {createSoftware} from '../site/graphics/software.js';
+import {createEngine} from '../site/engine/api/engine.js';
+import {buildTrack,LENGTH,roadPoint} from '../site/games/slipstream/graphics/track.js';
+import {makeChunk,makePads,makeSignalParts} from '../site/games/slipstream/graphics/scene.js';
+import {makeVehicle} from '../site/games/slipstream/graphics/vehicle.js';
+import {createSoftware} from '../site/games/slipstream/graphics/software.js';
 
 const engine=await createEngine({bytes:await readFile(new URL('../site/engine.wasm',import.meta.url)),storage:null});
 const track=buildTrack(engine);

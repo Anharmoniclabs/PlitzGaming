@@ -26,7 +26,7 @@ export function readProp(bytes) {
   return vertices;
 }
 export async function loadPitMarker() {
-  const response = await fetch(new URL('../assets/pit-marker.pmsh', import.meta.url));
+  const response = await fetch(new URL('../games/slipstream/assets/pit-marker.pmsh', import.meta.url));
   if (!response.ok) throw Error(`Pit marker download failed (HTTP ${response.status}).`);
   return readProp(new Uint8Array(await response.arrayBuffer()));
 }

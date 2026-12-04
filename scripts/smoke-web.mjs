@@ -3,13 +3,15 @@ import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createEngine } from "../site/engine.js";
-import { encodeCourse } from "../site/course-pack.js";
+import { createEngine } from "../site/engine/api/engine.js";
+import { encodeCourse } from "../site/engine/api/course-pack.js";
 
 const site = new URL("../site/", import.meta.url);
 
 async function checkEntrypoints() {
-  const visit = [new URL("index.html", site)];
+  // Traverse the public bookmarks through their links to the packaged applications.
+  const entries = ["index.html", "studio.html", "workshop.html", "nav.html", "physics.html"];
+  const visit = entries.map(entry => new URL(entry, site));
   const seen = new Set();
   while (visit.length) {
     const resource = visit.pop();
@@ -36,7 +38,11 @@ async function checkEntrypoints() {
       visit.push(next);
     }
   }
-  assert.ok(seen.has(new URL("engine.wasm", site).href), "The player must load its Rust module.");
+  for (const page of ["games/slipstream/index.html", "games/slipstream/workshop.html",
+    "studio/labs/navigation/index.html", "studio/labs/physics/index.html", "studio/index.html"]) {
+    assert.ok(seen.has(new URL(page, site).href), `Public entry points must reach ${page}`);
+  }
+  assert.ok(seen.has(new URL("engine.wasm", site).href), "The browser applications must load their Rust module.");
   return seen.size;
 }
 
@@ -52,7 +58,7 @@ assert.equal(new Set(initial.opponents.map(rival => rival.id)).size, 4);
 assert.ok(initial.pads.length > 0);
 
 // Check that the compiler embedded the exact authored course.
-const sourceCourse = await readFile(new URL("../assets/course/meridian.course", import.meta.url), "utf8");
+const sourceCourse = await readFile(new URL("../games/slipstream/assets/course/meridian.course", import.meta.url), "utf8");
 const rows = sourceCourse.split(/\r?\n/).map(line => line.split("#")[0].trim()).filter(Boolean);
 const circuitLength = Number(rows.find(line => line.startsWith("length=")).slice(7));
 const records = rows.filter(line => !line.startsWith("length=")).map(line => line.split(",").map(Number));

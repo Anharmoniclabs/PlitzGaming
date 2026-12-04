@@ -1,13 +1,13 @@
 # General 3D animation
 
-`site/rig-engine.js` evaluates imported node hierarchies and animation clips through
+`site/engine/api/rig-engine.js` evaluates imported node hierarchies and animation clips through
 the Rust `engine-animation::spatial` module compiled into `site/engine.wasm`.
 It does not use the older fixed semaphore sampler and has no JavaScript animation
 fallback. The existing semaphore ABI and racing simulation remain available.
 
 ```js
 import {parseGltf} from './graphics/gltf.js';
-import {createRigEngine} from './rig-engine.js';
+import {createRigEngine} from './engine/api/rig-engine.js';
 
 const model = parseGltf(await file.arrayBuffer());
 const rig = await createRigEngine();

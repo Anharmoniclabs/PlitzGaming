@@ -1,7 +1,12 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#12191a"><title>Route planner — Plitz Engine</title><link rel="stylesheet" href="./nav.css"></head>
-<body><header><a class="brand" href="./">PLITZ <i>/</i> ARCADE</a><nav aria-label="Engine pages"><a href="./workshop.html">Workshop</a><a href="./">Race</a></nav></header>
-<main><section class="brief"><p class="kicker">World navigation</p><h1>Route planner</h1><p>Find a route through a generated city block. Close streets or move the waypoints to see how the pilot reroutes.</p>
-<fieldset id="tools" disabled><legend>Map tool</legend><div class="modes"><label><input type="radio" name="mode" value="close" checked> Close street</label><label><input type="radio" name="mode" value="start"> Set start</label><label><input type="radio" name="mode" value="goal"> Set goal</label></div>
-<label class="budget">Search budget <output id="budget-value">256 cells</output><input type="range" id="budget" min="1" max="256" value="256"></label><button id="reset" type="button">Reset map</button></fieldset>
-<div class="metrics"><span id="status" role="status">Loading planner</span><span id="stats"></span></div></section>
-<section class="map-pane" aria-label="City navigation map"><div class="map" id="board"><div id="tiles" role="group" aria-label="Street tiles. Arrow keys move selection, Enter edits a tile."></div><svg aria-hidden="true" viewBox="0 0 16 16"><path id="line"></path></svg></div><div class="legend"><span><b class="from"></b>Start</span><span><b class="to"></b>Goal</span><span><b class="block"></b>Building</span><span><b class="closed"></b>Closure</span></div></section></main><script type="module" src="./nav.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Navigation lab</title>
+</head>
+<body>
+  <a href="./studio/labs/navigation/index.html">Open Navigation lab</a>
+  <script>location.replace(document.querySelector('a').href + location.search + location.hash);</script>
+</body>
+</html>

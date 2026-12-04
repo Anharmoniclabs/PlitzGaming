@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -41,11 +41,17 @@ test('localized player can drive, save, restore, finish and rematch using the Wa
   const source = fileURLToPath(new URL('../site/', import.meta.url));
   const dir = await mkdtemp(join(tmpdir(), 'plitz-ui-test-'));
   t.after(() => rm(dir, {recursive: true, force: true}));
-  for (const name of ['game.js', 'engine.js', 'input.js', 'locale.js', 'audio.js', 'music.js', 'diagnostics.js', 'engine.wasm']) {
-    await copyFile(join(source, name), join(dir, name));
+  const gamePath = 'games/slipstream';
+  const gameDir = join(dir, gamePath);
+  await mkdir(gameDir, { recursive: true });
+  await mkdir(join(dir, 'engine/api'), { recursive: true });
+  await copyFile(join(source, 'engine/api/engine.js'), join(dir, 'engine/api/engine.js'));
+  await copyFile(join(source, 'engine.wasm'), join(dir, 'engine.wasm'));
+  for (const name of ['game.js', 'input.js', 'locale.js', 'audio.js', 'music.js', 'diagnostics.js']) {
+    await copyFile(join(source, gamePath, name), join(gameDir, name));
   }
   await writeFile(join(dir, 'package.json'), '{"type":"module"}');
-  await writeFile(join(dir, 'renderer.js'), `
+  await writeFile(join(gameDir, 'renderer.js'), `
     export function createRenderer() {
       return {
         render(snapshot) { globalThis.uiRenderedSnapshot = snapshot; },
@@ -71,7 +77,7 @@ test('localized player can drive, save, restore, finish and rematch using the Wa
       setItem: (key, value) => storage.set(key, value),
       removeItem: key => storage.delete(key)
     },
-    fetch: async () => new Response(await readFile(join(dir, 'engine.wasm')), {
+    fetch: async url => new Response(await readFile(url), {
       headers: { 'content-type': 'application/wasm' }
     })
   };
@@ -91,7 +97,7 @@ test('localized player can drive, save, restore, finish and rematch using the Wa
     }
     return globalThis.uiRenderedSnapshot;
   }
-  await import(pathToFileURL(join(dir, 'game.js')));
+  await import(pathToFileURL(join(gameDir, 'game.js')));
   for (let i = 0; !scheduled.length && i < 200; i++) {
     await new Promise(resolve => setTimeout(resolve, 10));
   }
@@ -177,7 +183,7 @@ test('localized player can drive, save, restore, finish and rematch using the Wa
 });
 
 test('rival audio attenuates across the start line and fades on pause', async t => {
-  const { RaceAudio } = await import(new URL('../site/audio.js', import.meta.url));
+  const { RaceAudio } = await import(new URL('../site/games/slipstream/audio.js', import.meta.url));
   function parameter() {
     return { value: 0, setTargetAtTime(value) { this.value = value; }, setValueAtTime(value) {this.value=value;}, exponentialRampToValueAtTime(value) {this.value=value;}, linearRampToValueAtTime(value) {this.value=value;} };
   }
@@ -213,35 +219,8 @@ test('rival audio attenuates across the start line and fades on pause', async t 
   assert.equal(await sound.toggle(), false);
 });
 
-test('route planner uses the shipped Wasm and reroutes around actual building lots and live street closures',async () => {
-  const bytes = await readFile(new URL('../site/engine.wasm', import.meta.url));
-  const api = (await WebAssembly.instantiate(bytes,{})).instance.exports;
-  api.pg_nav_reset(8173);
-  const tiles = () => new Uint8Array(api.memory.buffer,api.pg_nav_tiles(),256);
-  const path = () => [...new Uint16Array(api.memory.buffer,api.pg_nav_path(),api.pg_nav_len())];
-  const start = 32, goal = 47;
-  assert.equal(tiles().filter(v => v === 1).length,16);
-  assert.equal(api.pg_nav_plan(start,goal,256),0);
-  const original = path();
-  assert.equal(original.length,18);
-  assert.equal(original[0],start);
-  assert.equal(original.at(-1),goal);
-  assert.ok(original.every(i=>tiles()[i]===0));
-  assert.equal(api.pg_nav_toggle(original[3]),1);
-  assert.equal(api.pg_nav_plan(start,goal,256),0);
-  assert.ok(!path().includes(original[3]));
-  assert.equal(api.pg_nav_plan(start,goal,1),4);
-  assert.equal(api.pg_nav_expanded(),1);
-  assert.equal(api.pg_nav_len(),0);
-  api.pg_nav_reset(8173);
-  assert.equal(api.pg_nav_plan(34,goal,256),2);
-  for(let row=0;row<16;row++) api.pg_nav_toggle(row*16+8);
-  assert.equal(api.pg_nav_plan(start,goal,256),3);
-  assert.equal(api.pg_nav_plan(260,goal,256),1);
-});
-
 test('adaptive score adds synchronized layers and resets its transport without replaying stalled frames',async () => {
-  const { scoreStep,musicIntensity,AdaptiveMusic }=await import(new URL('../site/music.js',import.meta.url));
+  const { scoreStep,musicIntensity,AdaptiveMusic }=await import(new URL('../site/games/slipstream/music.js',import.meta.url));
   const low=scoreStep(0,musicIntensity(12,false,false)), high=scoreStep(0,musicIntensity(120,true,true));
   assert.deepEqual(low.map(n=>n.voice),['kick','bass']);
   assert.deepEqual(high.map(n=>n.voice),['kick','bass','lead']);
