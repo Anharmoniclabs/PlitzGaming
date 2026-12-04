@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#111719"><title>Physics lab · Plitz Studio</title>
+  <link rel="stylesheet" href="./physics.css">
+</head>
+<body>
+<header><a href="../../index.html" aria-label="Plitz Studio home">PLITZ<span> / </span>STUDIO</a><nav aria-label="Studio tools"><a href="../../index.html">Scene editor</a><a href="../navigation/index.html">Navigation lab</a></nav></header>
+<main>
+  <section class="view" aria-label="Interactive 3D physics scene">
+    <div class="title"><p>Physics lab</p><h1>Dynamics bay</h1></div>
+    <canvas id="viewport" aria-label="Stacked crates and a suspended ball. Tap a body to apply an impulse."></canvas>
+    <div class="readout"><span id="status" role="status">Loading simulation</span><span><b id="bodies">0</b> bodies</span><span><b id="contacts">0</b> contacts</span></div>
+  </section>
+  <section class="console" aria-label="Physics controls">
+    <div><h2>Impulse test</h2><p>Launch a sphere at the stack or tap a body to push it.</p></div>
+    <div class="actions"><button id="launch" class="primary" disabled>Launch sphere</button><button id="cube" disabled>Drop crate</button><button id="ball" disabled>Drop ball</button></div>
+    <div class="options"><label for="gravity">Gravity<select id="gravity" disabled><option value="-9.81">Earth · 9.81 m/s²</option><option value="-1.62">Moon · 1.62 m/s²</option><option value="0">Zero gravity</option></select></label><button id="pause" aria-pressed="false" disabled>Pause</button><button id="reset" disabled>Reset</button></div>
+  </section>
+</main>
+<script type="module" src="./physics.js"></script>
+</body></html>

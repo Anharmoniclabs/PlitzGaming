@@ -1,0 +1,76 @@
+{
+  "before": {
+    "validation": {
+      "objects": 2,
+      "groups": 2,
+      "views": 8,
+      "emptyPredictedViews": 0,
+      "foregroundPixels": 9806,
+      "balancedPixelAccuracy": 0.9548739981208123,
+      "foregroundIoU": 0.8258488499452354,
+      "depthRMSE": {
+        "rawLearned": 0.504643105314047,
+        "studio85Shape15Learned": 0.5196970785368926,
+        "shapeOnly": 0.5225143247478377
+      }
+    },
+    "test": {
+      "objects": 1,
+      "groups": 1,
+      "views": 4,
+      "emptyPredictedViews": 0,
+      "foregroundPixels": 6024,
+      "balancedPixelAccuracy": 0.9600195101191118,
+      "foregroundIoU": 0.8806101496039894,
+      "depthRMSE": {
+        "rawLearned": 0.6673005781271223,
+        "studio85Shape15Learned": 0.6750470583061134,
+        "shapeOnly": 0.6764989289346633
+      }
+    }
+  },
+  "after": {
+    "validation": {
+      "objects": 2,
+      "groups": 2,
+      "views": 8,
+      "emptyPredictedViews": 0,
+      "foregroundPixels": 9806,
+      "balancedPixelAccuracy": 0.9835616686210524,
+      "foregroundIoU": 0.9364239684524382,
+      "depthRMSE": {
+        "rawLearned": 0.14428429822971378,
+        "studio85Shape15Learned": 0.4543893833704364,
+        "shapeOnly": 0.5381189515441884
+      }
+    },
+    "test": {
+      "objects": 1,
+      "groups": 1,
+      "views": 4,
+      "emptyPredictedViews": 0,
+      "foregroundPixels": 6024,
+      "balancedPixelAccuracy": 0.9889348654288893,
+      "foregroundIoU": 0.9685524396174421,
+      "depthRMSE": {
+        "rawLearned": 0.48350242922058356,
+        "studio85Shape15Learned": 0.6336754222085971,
+        "shapeOnly": 0.6786880584043791
+      }
+    }
+  },
+  "epochs": 4,
+  "config": {
+    "format": 1,
+    "manifestSHA256": "f00f59080e07438a407f5199d5e170bc5da0b0fce440edcece20192e6b0bf4a9",
+    "weightsSHA256": "a50dcfc5b87af60b0a9f796336af08f5f4c2e948e443dd321500766d53cc5349",
+    "seed": 42,
+    "pixelsPerView": 8192,
+    "learningRate": 0.001,
+    "initialization": "shipped"
+  },
+  "hardware": "CPU",
+  "precision": "float32",
+  "microbatch": 8192,
+  "depthEvaluation": "Per-view normalized geometric camera depth at every true foreground pixel. Studio's opaque RGB predicted cutout and repaired silhouette drive all three estimates. Missed foreground has predicted depth zero."
+}

@@ -5,7 +5,7 @@ import {
   validateImageBytes, MAX_IMAGE_BYTES, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS,
   MAX_IMAGE_SOURCE_BYTES, MAX_IMAGE_SOURCE_DIMENSION, MAX_IMAGE_SOURCE_PIXELS,
   createProject, makeObject, validateProject,
-} from '../site/studio-model.js';
+} from '../site/studio/studio-model.js';
 
 const sourceLimits = {
   maxBytes: MAX_IMAGE_SOURCE_BYTES,

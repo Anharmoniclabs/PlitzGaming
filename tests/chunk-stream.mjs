@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ChunkStream} from '../site/graphics/chunk-stream.js';
-import {rivalDetail,makeRivalLights} from '../site/graphics/rival-lod.js';
-import {makeVehicle} from '../site/graphics/vehicle.js';
-import {createGPU} from '../site/graphics/gpu.js';
+import {rivalDetail,makeRivalLights} from '../site/games/slipstream/graphics/rival-lod.js';
+import {makeVehicle} from '../site/games/slipstream/graphics/vehicle.js';
+import {createGPU} from '../site/games/slipstream/graphics/gpu.js';
 
 function harness(config={}) {
   const live=new Set(),released=[];

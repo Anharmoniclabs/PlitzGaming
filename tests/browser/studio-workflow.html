@@ -6,9 +6,11 @@
 <style>body{margin:0;background:#15191d;color:#eee;font:14px monospace}iframe{display:block;width:1440px;height:900px;border:0}pre{white-space:pre-wrap;margin:16px}</style>
 <pre id="result">Run node scripts/check-studio-workflow.mjs. The runner uses a fresh browser profile and an isolated local origin.</pre>
 <script type="module">
-import { createProject, makeObject } from '../../site/studio-model.js';
-import { createBrowserProjectStorage } from '../../site/studio-project-db.js';
-import { prepareImageImport } from '../../site/studio-image-import.js';
+import { createProject, makeObject } from '../../site/studio/studio-model.js';
+import { createBrowserProjectStorage } from '../../site/studio/studio-project-db.js';
+import { prepareImageImport } from '../../site/studio/studio-image-import.js';
+import { parseGltf } from '../../site/graphics/gltf.js';
+import { prepareMultiviewImages } from '../../site/models/image-to-3d/multiview-images.js';
 const result = document.querySelector('#result');
 const checks = [];
 const savedKey = 'plitz.studio.projects.v1';
@@ -49,12 +51,12 @@ function setPosition(values) {
   values.forEach((value, axis) => change(doc().querySelector(`[data-vector="position"][data-axis="${axis}"]`), value));
 }
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-async function load() {
+async function load(path = '../../site/studio/index.html') {
   if (frame) frame.remove();
   frame = document.createElement('iframe');
   frame.title = 'Studio acceptance fixture';
   const loaded = new Promise(resolve => frame.addEventListener('load', resolve, { once: true }));
-  frame.src = '../../site/studio.html';
+  frame.src = path;
   document.body.prepend(frame);
   await loaded;
   await until(() => rows().length >= 3, 'Studio did not initialize its scene hierarchy');
@@ -83,6 +85,33 @@ async function upload(id, filename, contents, type) {
   transfer.items.add(new (win().File)([contents], filename, { type }));
   el(id).files = transfer.files;
   el(id).dispatchEvent(new (win().Event)('change', { bubbles: true }));
+}
+async function checkReferenceOpenings() {
+  const references = {};
+  for (const name of ['front', 'left']) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 128;
+    const brush = canvas.getContext('2d');
+    if (name === 'front') {
+      brush.fillStyle = 'white';
+      brush.fillRect(0, 0, 128, 128);
+    }
+    brush.fillStyle = '#151515';
+    brush.fillRect(8, 8, 112, 112);
+    brush.fillStyle = 'white';
+    for (const [x, y, size] of [[62, 62, 4], [20, 40, 24]]) {
+      if (name === 'front') brush.fillRect(x, y, size, size);
+      else brush.clearRect(x, y, size, size);
+    }
+    references[name] = canvas;
+  }
+  const model = await (await fetch('/site/models/image-to-3d/background-segmenter.json')).json();
+  const { views } = await prepareMultiviewImages({ ...references, back: references.front, right: references.left }, model);
+  const sample = (view, x, y) => view.mask[(y - view.bounds.y) * view.width + x - view.bounds.x];
+  check(sample(views.front, 63, 63) === 255, 'An enclosed white detail was cut out of the opaque reference');
+  check(sample(views.front, 30, 50) === 0, 'A large reference opening was filled');
+  check(sample(views.left, 63, 63) === 0, 'Authored transparency was filled on the profile');
+  checks.push('four-view masks preserve enclosed light details, larger openings and authored alpha');
 }
 // A real, lossless RGB PNG with uncompressed DEFLATE blocks. Its large byte
 // count exercises source import limits without keeping a private user image in
@@ -148,7 +177,9 @@ async function run() {
   const legacy = createProject('Legacy checkpoint');
   legacy.id = 'qa-legacy';
   localStorage.setItem(savedKey, JSON.stringify({ version: 1, activeId: legacy.id, projects: [legacy] }));
-  await load();
+  await load('../../site/studio.html?scene=legacy#bookmark');
+  check(win().location.pathname.endsWith('/studio/index.html') && win().location.search === '?scene=legacy' &&
+    win().location.hash === '#bookmark', 'Studio bookmark lost its route, query or fragment');
   check(el('project-switch').value === legacy.id, 'Legacy localStorage project was not migrated');
   checks.push('legacy project migration');
   rows()[0].click();
@@ -228,7 +259,7 @@ async function run() {
   select('Edited after save');
   checks.push('invalid project import leaves current scene intact');
 
-  const imageResponse = await fetch('/examples/image-to-3d/01-input.png');
+  const imageResponse = await fetch('/models/image-to-3d/examples/01-input.png');
   check(imageResponse.ok, 'Synthetic image-to-3D example is missing');
   await upload('asset-file', 'synthetic-example.png', await imageResponse.arrayBuffer(), 'image/png');
   await until(() => rows().some(node => node.textContent.includes('synthetic-example')), 'Synthetic image was not imported');
@@ -248,7 +279,81 @@ async function run() {
   await until(() => !rows().some(node => node.textContent.includes('synthetic-example 3D')), 'Generated mesh did not undo');
   checks.push('local synthetic background removal, undo, textured silhouette extrusion, and mesh undo');
 
-  const modelResponse = await fetch('/site/assets/studio/skinned-banner.glb');
+  const diagonal = document.createElement('canvas');
+  diagonal.width = 8;
+  diagonal.height = 4;
+  const diagonalPixels = diagonal.getContext('2d', { willReadFrequently: true });
+  diagonalPixels.fillStyle = '#fff';
+  diagonalPixels.fillRect(0, 0, 8, 4);
+  diagonalPixels.fillStyle = '#000';
+  diagonalPixels.fillRect(3, 1, 1, 1);
+  diagonalPixels.fillRect(4, 2, 1, 1);
+  await upload('asset-file', 'diagonal.png', await new Promise(resolve => diagonal.toBlob(resolve)), 'image/png');
+  await until(() => el('object-name').value === 'diagonal', 'Diagonal image was not imported');
+  click('image-to-mesh');
+  await until(() => el('object-name').value === 'diagonal 3D', 'Diagonal mesh was not created');
+  click('save-project');
+  await until(() => el('save-indicator').dataset.dirty === 'false', 'Diagonal mesh was not saved');
+  const meshStore = await createBrowserProjectStorage();
+  const meshLibrary = await meshStore.readSaved();
+  meshStore.close();
+  const diagonalMesh = meshLibrary.projects.flatMap(project => project.objects).find(object => object.name === 'diagonal 3D');
+  check(equal(diagonalMesh.scale, [1, 1, 1]), 'Image aspect ratio was applied twice to the generated mesh');
+  const glb = parseGltf(Uint8Array.from(atob(diagonalMesh.asset.data), char => char.charCodeAt(0)));
+  const diagonalTexture = glb.images[0];
+  const bitmap = await createImageBitmap(new Blob([diagonalTexture.bytes], { type: diagonalTexture.mime }));
+  diagonalPixels.clearRect(0, 0, 8, 4);
+  diagonalPixels.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  check(diagonalPixels.getImageData(4, 1, 1, 1).data[3] === 255, 'The saved GLB texture lost its diagonal silhouette bridge');
+  check(diagonalPixels.getImageData(3, 2, 1, 1).data[3] === 0, 'The opposite diagonal corner should stay transparent');
+  checks.push('non-square mesh proportions and repaired texture survive conversion and save');
+
+  await checkReferenceOpenings();
+  select('synthetic-example');
+  const profile = document.createElement('canvas');
+  profile.width = 12;
+  profile.height = 32;
+  const brush = profile.getContext('2d');
+  brush.fillStyle = '#1e9a81';
+  brush.fillRect(3, 2, 6, 28);
+  const profilePng = await new Promise(resolve => profile.toBlob(resolve));
+  const attachView = view => upload(`reference-${view}`, `${view}.png`, profilePng, 'image/png');
+  const views = ['left', 'back', 'right'];
+  await attachView('left');
+  select('diagonal');
+  select('synthetic-example');
+  check(views.every(view => !el(`reference-${view}`).files.length), 'Changing the front image retained a stale profile');
+  for (const view of views) {
+    check(el('four-view-mesh').disabled, 'Four-view generation became available with a missing reference');
+    await attachView(view);
+  }
+  const countBeforeFourViews = rows().length;
+  click('four-view-mesh');
+  await until(() => el('object-name').value === 'synthetic-example 3D', 'The four-view mesh did not appear');
+  check(rows().length === countBeforeFourViews + 1 && el('object-visible').checked &&
+    el('object-type').textContent === 'glTF model' && !el('model-download').hidden,
+    'The new model was not visible and available to export');
+  const anchors = win().HTMLAnchorElement.prototype;
+  const nativeAnchorClick = anchors.click;
+  let download;
+  try {
+    // Capture the actual exported blob without writing a file on the CI host.
+    anchors.click = function () { download = { name: this.download, bytes: fetch(this.href).then(r => r.arrayBuffer()) }; };
+    click('download-model');
+  } finally { anchors.click = nativeAnchorClick; }
+  check(download?.name === 'synthetic-example-3d.glb', 'Four-view model download filename is incorrect');
+  const exported = parseGltf(new Uint8Array(await download.bytes));
+  check(exported.meshes[0].name === 'Four-view character mesh' && exported.images.length === 1,
+    'The exported GLB does not contain the four-view surface and its atlas');
+  click('undo');
+  check(rows().length === countBeforeFourViews && el('object-name').value === 'synthetic-example',
+    'Undo did not restore the four-view source image');
+  check(el('four-view-mesh').disabled && views.every(view => !el(`reference-${view}`).files.length),
+    'Reopening the source image retained references from a previous generation');
+  checks.push('four-view reference isolation, mesh creation, textured GLB download, and undo');
+
+  const modelResponse = await fetch('/site/studio/assets/skinned-banner.glb');
   check(modelResponse.ok, 'Bundled glTF sample is missing');
   await upload('asset-file', 'skinned-banner.glb', await modelResponse.arrayBuffer(), 'model/gltf-binary');
   await until(() => rows().some(node => node.textContent.includes('skinned-banner')), 'Skinned GLB was not imported');
@@ -419,7 +524,7 @@ async function run() {
 
   const second = document.createElement('iframe');
   const secondLoaded = new Promise(resolve => second.addEventListener('load', resolve, { once: true }));
-  second.src = '../../site/studio.html';
+  second.src = '../../site/studio/index.html';
   document.body.append(second);
   await secondLoaded;
   await until(() => second.contentDocument.querySelectorAll('.object-row').length === rows().length, 'Second tab did not load');

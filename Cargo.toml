@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*"]
+members = ["engine/crates/*", "games/slipstream/simulation"]
 resolver = "2"
 
 [workspace.package]

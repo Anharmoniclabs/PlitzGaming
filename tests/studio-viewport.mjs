@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { skinPrimitive, multiplyMatrices, transformPoint } from '../site/studio-viewport.js';
+import { skinPrimitive, multiplyMatrices, transformPoint } from '../site/studio/studio-viewport.js';
 
 const identity = () => new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
 const primitive = () => ({positions:new Float32Array([0,0,0,1,0,0,0,1,0]), normals:new Float32Array([0,0,1,0,0,1,0,0,1]), uvs:new Float32Array([0,0,1,0,0,1]), indices:new Uint32Array([0,1,2]), joints:new Uint16Array([0,1,0,0,0,1,0,0,0,1,0,0]), weights:new Float32Array([.5,.5,0,0,.5,.5,0,0,.5,.5,0,0])});

@@ -108,13 +108,13 @@ export function makeGltfFixture({ glb = true, ...options } = {}) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const destination = new URL('../assets/studio/skinned-banner.glb', import.meta.url);
+  const destination = new URL('../studio/assets/skinned-banner.glb', import.meta.url);
   await mkdir(new URL('.', destination), { recursive: true });
   const bytes = makeGltfFixture();
   await writeFile(destination, bytes);
   // The hosted Studio serves from site/; keep its sample synchronized.
-  const deployed = new URL('../site/assets/studio/skinned-banner.glb', import.meta.url);
+  const deployed = new URL('../site/studio/assets/skinned-banner.glb', import.meta.url);
   await mkdir(new URL('.', deployed), { recursive: true });
   await writeFile(deployed, bytes);
-  console.log('Wrote ' + bytes.length + ' bytes to ' + fileURLToPath(destination) + ' and site/assets/studio/skinned-banner.glb');
+  console.log('Wrote ' + bytes.length + ' bytes to ' + fileURLToPath(destination) + ' and site/studio/assets/skinned-banner.glb');
 }

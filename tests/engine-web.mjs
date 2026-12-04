@@ -2,8 +2,8 @@
 import { strict as assert } from 'node:assert';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { createEngine } from '../site/engine.js';
-import { encodeCourse } from '../site/course-pack.js';
+import { createEngine } from '../site/engine/api/engine.js';
+import { encodeCourse } from '../site/engine/api/course-pack.js';
 
 const bytes = await readFile(new URL('../site/engine.wasm', import.meta.url));
 

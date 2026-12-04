@@ -1,0 +1,17 @@
+[package]
+name = "engine-web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+engine-core = { path = "../../../games/slipstream/simulation" }
+engine-runtime = { path = "../engine-runtime" }
+engine-physics = { path = "../engine-physics" }
+engine-script = { path = "../engine-script" }
+engine-animation = { path = "../engine-animation" }
+engine-world = { path = "../engine-world" }

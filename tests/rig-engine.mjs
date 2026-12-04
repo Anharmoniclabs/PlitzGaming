@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {createRigEngine, encodeRig} from '../site/rig-engine.js';
+import {createRigEngine, encodeRig} from '../site/engine/api/rig-engine.js';
 import {parseGltf} from '../site/graphics/gltf.js';
 import {makeGltfFixture} from '../scripts/create-studio-sample.mjs';
 const bytes = await readFile(new URL('../site/engine.wasm', import.meta.url));

@@ -1,0 +1,10 @@
+[package]
+name = "engine-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+engine-kernels = { path = "../../../engine/crates/engine-kernels" }
+engine-runtime = { path = "../../../engine/crates/engine-runtime" }

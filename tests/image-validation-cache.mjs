@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createProject, makeObject, validateProject } from '../site/studio-model.js';
+import { createProject, makeObject, validateProject } from '../site/studio/studio-model.js';
 
 // Header preflight fixtures; raster decoding is covered by the browser tests.
 function imageAsset(width, height = 1, byteLength = 33) {

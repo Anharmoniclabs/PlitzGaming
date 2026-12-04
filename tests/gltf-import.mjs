@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { parseGltf, MAX_MODEL_BYTES } from '../site/graphics/gltf.js';
-import { createProject, makeObject, validateProject } from '../site/studio-model.js';
+import { createProject, makeObject, validateProject } from '../site/studio/studio-model.js';
 import { makeGltfDocument, makeGltfFixture, encodeGlb } from '../scripts/create-studio-sample.mjs';
 
 function changed(edit, options = {}) {
@@ -44,7 +44,7 @@ test('GLB and embedded glTF preserve textured geometry, hierarchy, skin and clip
 
 test('the shipped three-joint sample is reproducible from its authored generator', async () => {
   const expected = makeGltfFixture();
-  for (const path of ['../assets/studio/skinned-banner.glb', '../site/assets/studio/skinned-banner.glb']) {
+  for (const path of ['../studio/assets/skinned-banner.glb', '../site/studio/assets/skinned-banner.glb']) {
     assert.deepEqual(await readFile(new URL(path, import.meta.url)), expected);
   }
 });

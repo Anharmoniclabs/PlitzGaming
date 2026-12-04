@@ -1,14 +1,29 @@
 # PlitzGaming
 
-[Open Plitz Studio](site/studio.html) · [Play Slipstream on ChatGPT Sites](https://plitz-slipstream.tamoencherchatv.chatgpt.site) · [Engine checkpoint](ENGINE-STATUS.md)
+[Plitz Studio](site/studio/index.html) · [Play Slipstream on ChatGPT Sites](https://plitz-slipstream.tamoencherchatv.chatgpt.site) · [Engine checkpoint](ENGINE-STATUS.md)
+
+PlitzGaming is a Rust game engine with native and browser hosts. Slipstream is its playable racing game. Plitz Studio is the scene editor and hosts the local image-to-3D model.
+
+## Repository map
+
+| Area | Where to work | What it contains |
+| --- | --- | --- |
+| Engine | [Native crates](engine/crates/) | Runtime, math and assembly kernels, animation, physics, world streaming, scripting, networking, platform and WebAssembly hosts |
+| Browser APIs | [JavaScript adapters](site/engine/api/) · [compiled engine](site/engine.wasm) | Simulation API, rig and animation API, and the binary course format |
+| Graphics | [Shared graphics](site/graphics/) · [renderer guide](docs/material-renderer.md) | WebGL materials, cameras, meshes, glTF and image loading, and chunk residency |
+| Studio frontend | [Editor](site/studio/) · [source assets and design references](studio/) | Editor HTML, CSS, viewport, inspector, project storage, history, import and playtest |
+| Studio labs | [Navigation lab](site/studio/labs/navigation/) · [physics lab](site/studio/labs/physics/) | Editor tools for testing navigation and rigid-body physics |
+| Image-to-3D model | [Inference and weights](site/models/image-to-3d/) · [Colab training](models/image-to-3d/train-colab.ipynb) · [references and examples](models/image-to-3d/) | Foreground and depth networks, single-view and four-view mesh generation, and JC exports |
+| Games | [Slipstream browser game](site/games/slipstream/) · [simulation and authored content](games/slipstream/) | Race UI, audio, track workshop, racing graphics, fixed-tick Rust simulation, course, missions and vehicle handling |
+| Verification | [Tests](tests/) · [build and check scripts](scripts/) · [benchmarks](benchmarks/) | Automated checks, launchers, archived benchmark packages and recorded runs |
+
+The [complete file index](docs/file-index.md) lists individual files by subsystem. The `site/` directory is the static web root. The Cargo workspace, model trainer and authoring assets live outside it.
 
 ![Meridian Run starting grid rendered by PlitzGaming](docs/slipstream-grid.webp)
 
-PlitzGaming is a modular Rust game engine with native and WebAssembly hosts. Slipstream is its playable reference application. Its track, hovercraft and race rules exercise the engine alongside independent world-streaming, navigation, physics and networking examples.
-
 ## Plitz Studio
 
-Open [Plitz Studio](site/studio.html) to build scenes in the WebGL viewport. Import self-contained textured **glTF/GLB** directly, including skinned meshes and animation clips, or load the included three-joint banner with **Load rig sample**. Select a model to play, scrub, loop, and blend its clips through the general Rust/WASM 3D sampler. The skeleton inspector edits imported joint rest transforms and saves those edits with the project.
+Open [Plitz Studio](site/studio/index.html) to build scenes in the WebGL viewport. Import self-contained textured **glTF/GLB** directly, including skinned meshes and animation clips, or load the included three-joint banner with **Load rig sample**. Select a model to play, scrub, loop, and blend its clips through the general Rust/WASM 3D sampler. The skeleton inspector edits imported joint rest transforms and saves those edits with the project.
 
 Slipstream and Studio are separate entry points: the arcade game does not embed a Studio tab. Launch either page independently from the repository root:
 
@@ -25,56 +40,68 @@ Import PNG, JPEG or static WebP artwork up to 64 MiB. Studio prepares large imag
 
 See [the Studio workflow and supported formats](docs/studio.md) and [the 3D animation engine](docs/3d-animation.md). This is an evolving editor: skin weights are imported, joint creation/weight painting and IK are not included, and its walk-around playtest is not a game packaging pipeline. The older static PM01 cooker remains available independently.
 
+### Studio labs
+
+In Plitz Studio, open **Tools** in the editor viewport and choose a lab. The [Navigation lab](site/studio/labs/navigation/index.html) computes bounded A* paths through a generated city block. Close a street or move a waypoint to see the route change. The [Physics lab](site/studio/labs/physics/index.html) runs a Rapier 3D scene where you can spawn bodies, change gravity, and apply impulses.
+
 ### Local image-to-3D prototype
 
-Select an imported image in Studio to remove its background or create a textured
-closed mesh with predicted, variable front and back depth. Processing runs in the
-browser with no hosted inference. Two tiny task-specific MLPs predict per-pixel
-foreground and coarse depth. The segmentation MLP has 11 inputs and 157 parameters;
-the depth MLP has 14 inputs and 193 parameters, each with 12 ReLU hidden units.
-The JavaScript orchestrator applies the cutout and builds a closed, variable-depth
-GLB volume. The orchestrator is deterministic code, not a conversational model.
+In **Image to 3D**, use **Create single-view relief** for a front illustration.
+For a character turnaround, select the front image, supply matching left, back,
+and right images, and select **Create four-view mesh**. Studio fits the four
+silhouettes and projects the corresponding artwork onto one closed surface.
+Select the resulting model and use **Download model** to save its textured GLB.
+The [JC example](models/image-to-3d/examples/jc-four-view.glb) uses the first four
+orthographic panels of the [bundled turnaround](models/image-to-3d/examples/a62cab0c-2fb0-4dfb-af58-5516695a6785.png).
 
-The checked-in weights are trained specifically for this prototype on generated
+![JC mesh viewed from four camera angles in Blender](models/image-to-3d/examples/jc-four-view-preview.png)
+
+Processing runs in the browser. Existing cutouts use their alpha channel.
+For opaque artwork, a 157-parameter pixel classifier estimates the foreground.
+The single-view path adds relief using a separate 205-parameter depth model.
+
+To fine-tune these 362 parameters on real objects, open the notebook in Google Colab, select a GPU runtime and run its single cell. The cell detects the available GPU, downloads the selected objects, renders aligned color, mask and depth views, and exports weights in Studio’s JSON format. The guide covers dataset access, checkpoint recovery and evaluation. [Training notebook](models/image-to-3d/train-colab.ipynb) · [Training guide](models/image-to-3d/TRAINING.md) · [Four-source pilot and measured results](models/image-to-3d/training/pilot/README.md)
+
+Studio’s default weights were trained for this prototype on generated
 shape/background/depth pairs. Recreate the 320-pair train/validation/test set and
 models locally with Node.js 22 or newer:
 
 ```sh
-node scripts/train-background-segmenter.mjs
+node models/image-to-3d/train.mjs
 ```
 
 The generated dataset is written to the ignored `target/background-removal-data/`;
 the deterministic model weights and five held-out demonstrations are exported to
-`site/assets/background-segmenter.json` and `examples/image-to-3d/`. On sampled
+`site/models/image-to-3d/background-segmenter.json` and `models/image-to-3d/examples/`. On sampled
 synthetic test pixels, segmentation reports 98.86% balanced accuracy and 97.73%
 foreground IoU; depth has 0.0282 RMSE on synthetic targets. The samples now
 include human-like silhouettes, but these scores do **not** measure real-photo
 performance: the prototype may fail on photos, shadows, hair, or low-contrast
-subjects. Mesh depth follows a smooth silhouette profile with a restrained
+subjects. Single-view depth follows a smooth silhouette profile with a restrained
 learned correction to avoid the noisy relief seen in the prior render. It is
 still a coarse single-view approximation, not the hidden geometry of the object
 or a 1:1 reconstruction. Inspect real-image outputs before relying on them.
 
 | Demo | Input | Ground-truth mask | Model cutout | Full-depth mesh |
 | --- | --- | --- | --- | --- |
-| 1 | <img src="examples/image-to-3d/01-input.png" width="72" alt="Example 1 synthetic input"> | <img src="examples/image-to-3d/01-ground-truth-mask.png" width="72" alt="Example 1 ground-truth mask"> | <img src="examples/image-to-3d/01-predicted-cutout.png" width="72" alt="Example 1 model cutout"> | [GLB](examples/image-to-3d/01-full3d.glb) |
-| 2 | <img src="examples/image-to-3d/02-input.png" width="72" alt="Example 2 synthetic input"> | <img src="examples/image-to-3d/02-ground-truth-mask.png" width="72" alt="Example 2 ground-truth mask"> | <img src="examples/image-to-3d/02-predicted-cutout.png" width="72" alt="Example 2 model cutout"> | [GLB](examples/image-to-3d/02-full3d.glb) |
-| 3 | <img src="examples/image-to-3d/03-input.png" width="72" alt="Example 3 synthetic input"> | <img src="examples/image-to-3d/03-ground-truth-mask.png" width="72" alt="Example 3 ground-truth mask"> | <img src="examples/image-to-3d/03-predicted-cutout.png" width="72" alt="Example 3 model cutout"> | [GLB](examples/image-to-3d/03-full3d.glb) |
-| 4 | <img src="examples/image-to-3d/04-input.png" width="72" alt="Example 4 synthetic input"> | <img src="examples/image-to-3d/04-ground-truth-mask.png" width="72" alt="Example 4 ground-truth mask"> | <img src="examples/image-to-3d/04-predicted-cutout.png" width="72" alt="Example 4 model cutout"> | [GLB](examples/image-to-3d/04-full3d.glb) |
-| 5 | <img src="examples/image-to-3d/05-input.png" width="72" alt="Example 5 synthetic input"> | <img src="examples/image-to-3d/05-ground-truth-mask.png" width="72" alt="Example 5 ground-truth mask"> | <img src="examples/image-to-3d/05-predicted-cutout.png" width="72" alt="Example 5 model cutout"> | [GLB](examples/image-to-3d/05-full3d.glb) |
+| 1 | <img src="models/image-to-3d/examples/01-input.png" width="72" alt="Example 1 synthetic input"> | <img src="models/image-to-3d/examples/01-ground-truth-mask.png" width="72" alt="Example 1 ground-truth mask"> | <img src="models/image-to-3d/examples/01-predicted-cutout.png" width="72" alt="Example 1 model cutout"> | [GLB](models/image-to-3d/examples/01-full3d.glb) |
+| 2 | <img src="models/image-to-3d/examples/02-input.png" width="72" alt="Example 2 synthetic input"> | <img src="models/image-to-3d/examples/02-ground-truth-mask.png" width="72" alt="Example 2 ground-truth mask"> | <img src="models/image-to-3d/examples/02-predicted-cutout.png" width="72" alt="Example 2 model cutout"> | [GLB](models/image-to-3d/examples/02-full3d.glb) |
+| 3 | <img src="models/image-to-3d/examples/03-input.png" width="72" alt="Example 3 synthetic input"> | <img src="models/image-to-3d/examples/03-ground-truth-mask.png" width="72" alt="Example 3 ground-truth mask"> | <img src="models/image-to-3d/examples/03-predicted-cutout.png" width="72" alt="Example 3 model cutout"> | [GLB](models/image-to-3d/examples/03-full3d.glb) |
+| 4 | <img src="models/image-to-3d/examples/04-input.png" width="72" alt="Example 4 synthetic input"> | <img src="models/image-to-3d/examples/04-ground-truth-mask.png" width="72" alt="Example 4 ground-truth mask"> | <img src="models/image-to-3d/examples/04-predicted-cutout.png" width="72" alt="Example 4 model cutout"> | [GLB](models/image-to-3d/examples/04-full3d.glb) |
+| 5 | <img src="models/image-to-3d/examples/05-input.png" width="72" alt="Example 5 synthetic input"> | <img src="models/image-to-3d/examples/05-ground-truth-mask.png" width="72" alt="Example 5 ground-truth mask"> | <img src="models/image-to-3d/examples/05-predicted-cutout.png" width="72" alt="Example 5 model cutout"> | [GLB](models/image-to-3d/examples/05-full3d.glb) |
 
 ## Use an engine system independently
 
 A browser game can import the [WebGL material renderer](docs/material-renderer.md) directly. It accepts a camera, light, meshes and textures without loading the racing simulation. The material renderer also works as a pass inside an existing WebGL renderer.
 
-The survey example runs an authored timed objective without loading a vehicle, course, game loop or graphics device. Change the trigger IDs and deadline in `crates/engine-runtime/examples/survey.mission` to define another scenario. The second command measures the browser renderer’s CPU mesh residency without a GPU.
+The survey example runs an authored timed objective without loading a vehicle, course, game loop or graphics device. Change the trigger IDs and deadline in `engine/crates/engine-runtime/examples/survey.mission` to define another scenario. The second command measures the browser renderer’s CPU mesh residency without a GPU.
 
 ```sh
 cargo run --locked -p engine-runtime --example survey
 node scripts/check-stream-residency.mjs
 ```
 
-The racing fixture reads its mission from `assets/missions/midnight-relay.mission` and its hovercraft tuning from `assets/vehicles/handling.csv`. Its physics adapter supplies trigger IDs to the same mission runtime that the survey uses.
+The racing fixture reads its mission from `games/slipstream/assets/missions/midnight-relay.mission` and its hovercraft tuning from `games/slipstream/assets/vehicles/handling.csv`. Its physics adapter supplies trigger IDs to the same mission runtime that the survey uses.
 
 ## Play locally
 
@@ -115,15 +142,11 @@ The workspace pins Rust 1.100.1 in `rust-toolchain.toml`. The build script compi
 
 Open **Track workshop** from the race menu to move, add or remove recharge pads, undo an edit, and test the resulting layout. The workshop can also export and import binary course packs.
 
-Edit `assets/course/meridian.course` and rebuild the browser module to embed the revised boost pads. To export a separate pack, choose a new output path.
+Edit `games/slipstream/assets/course/meridian.course` and rebuild the browser module to embed the revised boost pads. To export a separate pack, choose a new output path.
 
 ```sh
-cargo run --locked --release -p engine-runtime --bin coursec -- assets/course/meridian.course meridian.pack
+cargo run --locked --release -p engine-runtime --bin coursec -- games/slipstream/assets/course/meridian.course meridian.pack
 ```
-
-The **Route planner** draws a generated city block and computes bounded A* paths in Rust. Toggle a street closure or move a waypoint to see the path change.
-
-Open **Physics lab** from the workshop to explore a separate 3D rigid-body scene. Spawn objects, change gravity, and click a body to apply an impulse. The lab uses Rapier 3D inside the same WebAssembly module. Slipstream uses its own fixed-tick hovercraft handling model.
 
 ## Native window and device probe
 
@@ -155,27 +178,24 @@ cargo run --locked --release -p engine-world --example stream_city
 
 The example streams neighboring blocks with multiple worker counts and checks shared seams, tick order and failed reload recovery.
 
-## Project layout
+## Native crates
 
-| Directory | Responsibility |
+| Cargo package | Responsibility |
 | --- | --- |
-| `crates/engine-kernels` | Rust reference operations, native assembly and target dispatch |
-| `crates/engine-core` | Authoritative game simulation and physics |
-| `crates/engine-runtime` | Timed mission rules, course validation, binary interchange, build-time cooking and runtime asset loading |
-| `crates/engine-physics` | Rapier-based 3D rigid-body physics lab |
-| `crates/engine-world` | Native procedural chunk generation, generational entities and tick-ordered streaming jobs |
-| `crates/engine-server` | Native server for multiplayer sessions |
-| `crates/engine-script` | Compiler and bounded evaluation of gameplay cue rules |
-| `crates/engine-animation` | General 3D node hierarchies, quaternion clip sampling, pose blending and the original planar gantry rig |
-| `crates/engine-platform` | Native adapter probe and window presentation test |
-| `crates/engine-web` | Rust exports consumed by the WebAssembly adapter |
-| `site` | Browser player, renderer, interface and compiled engine |
-| `scripts` | Compile the browser module and exercise its game interface |
-| `.github/workflows` | Native Windows/Linux verification and WebAssembly integration testing |
+| [engine-kernels](engine/crates/engine-kernels/) | Rust reference operations, native assembly and target dispatch |
+| [engine-core](games/slipstream/simulation/) | Slipstream’s authoritative fixed-tick simulation and hovercraft handling |
+| [engine-runtime](engine/crates/engine-runtime/) | Timed mission rules, course validation, binary interchange, build-time cooking and runtime asset loading |
+| [engine-physics](engine/crates/engine-physics/) | Rapier-based 3D rigid-body physics lab |
+| [engine-world](engine/crates/engine-world/) | Native procedural chunk generation, generational entities and tick-ordered streaming jobs |
+| [engine-server](engine/crates/engine-server/) | Native server for multiplayer sessions |
+| [engine-script](engine/crates/engine-script/) | Compiler and bounded evaluation of gameplay cue rules |
+| [engine-animation](engine/crates/engine-animation/) | General 3D node hierarchies, quaternion clip sampling, pose blending and the original planar gantry rig |
+| [engine-platform](engine/crates/engine-platform/) | Native adapter probe and window presentation test |
+| [engine-web](engine/crates/engine-web/) | Rust exports consumed by the WebAssembly adapter |
 
 ## Author race cues
 
-Edit `assets/scripts/meridian.rules` to map a combination of race events to a localized message, duration and priority. The Rust interpreter compiles at most 32 instructions from up to 4 KiB of source. The browser adapter exposes `setRules(source)` for a checked live reload.
+Edit `games/slipstream/assets/scripts/meridian.rules` to map a combination of race events to a localized message, duration and priority. The Rust interpreter compiles at most 32 instructions from up to 4 KiB of source. The browser adapter exposes `setRules(source)` for a checked live reload.
 
 ## Third-party notices
 

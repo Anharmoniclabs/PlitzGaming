@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import {
   MAX_OBJECTS, MAX_PROJECTS, MAX_IMAGE_BYTES, MAX_IMAGE_DIMENSION, MAX_PROJECT_ASSET_DATA,
   createProject, makeObject, validateImageBytes, validateProject, validateProjectStore,
-} from '../site/studio-model.js';
+} from '../site/studio/studio-model.js';
 import { checksum } from '../site/graphics/prop-mesh.js';
 import { STRIDE } from '../site/graphics/mesh.js';
-import { createPlaytestState, stepPlaytest } from '../site/studio-playtest.js';
+import { createPlaytestState, stepPlaytest } from '../site/studio/studio-playtest.js';
 
 // Real 2 × 3 still images, including progressive JPEG and all three WebP headers.
 const images = {

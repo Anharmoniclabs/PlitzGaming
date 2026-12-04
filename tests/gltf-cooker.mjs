@@ -55,8 +55,8 @@ test('invalid index, stride, backing bytes, normals and scene references fail co
  }
 });
 test('shipped pit marker matches its authored glTF byte for byte and detects damaged content',async()=>{
- const source=await readFile(new URL('../assets/props/pit-marker.gltf',import.meta.url));
- const cooked=await readFile(new URL('../site/assets/pit-marker.pmsh',import.meta.url));
+ const source=await readFile(new URL('../games/slipstream/assets/props/pit-marker.gltf',import.meta.url));
+ const cooked=await readFile(new URL('../site/games/slipstream/assets/pit-marker.pmsh',import.meta.url));
  assert.deepEqual(await cookGltf(source),cooked);
  const mesh=readProp(cooked);assert.ok(mesh.length>100*STRIDE);
  assert.ok(mesh.some((v,i)=>i%STRIDE===9&&v>.3));

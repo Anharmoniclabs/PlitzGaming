@@ -2,91 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=5,viewport-fit=cover">
-  <meta name="theme-color" content="#101517">
-  <meta name="description" data-key="Race four hovercraft around Meridian Run in Slipstream, a playable Plitz Engine arcade game." content="Race four hovercraft around Meridian Run in Slipstream, a playable Plitz Engine arcade game.">
-  <title>Slipstream — Plitz Arcade</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='7' fill='%23131717'/%3E%3Cpath fill='%23ff643a' d='M5 29 19 9h7L12 29zm12 0L31 9h5L22 29z'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./ui.css">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Slipstream</title>
 </head>
-<body data-view="menu">
-  <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
-    <symbol id="i-brand" viewBox="0 0 43 27"><path fill="currentColor" stroke="none" d="M0 25.5 17.4 1h7.2L7.3 25.5zm11.3 0L28.7 1h7.2L18.6 25.5zm11.3 0 13.2-18.6h7.1L29.9 25.5z"/></symbol>
-    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8c2 2.2 2 5.8 0 8m3-11c3.8 3.7 3.8 10.3 0 14"/></symbol>
-    <symbol id="i-muted" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9l6 6m0-6-6 6"/></symbol>
-    <symbol id="i-keys" viewBox="0 0 24 24"><rect x="2.5" y="5.5" width="19" height="13" rx="2"/><path d="M6 9h.8m3 0h.8m3 0h.8m3 0h.8M6 12.2h.8m3 0h.8m3 0h.8m3 0h.8M8 15.4h8"/></symbol>
-    <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="m7 3 14 9L7 21z"/></symbol>
-    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
-    <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19"/></symbol>
-    <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
-    <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
-    <symbol id="i-boost" viewBox="0 0 24 24"><path d="m6 14 6-7 6 7m-12 5 6-7 6 7"/></symbol>
-    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 21V4c5-4 10 4 16 0v10c-6 4-11-4-16 0"/><path d="M10 5v5m5 1v4"/></symbol>
-  </svg>
-
-  <header class="topbar">
-    <div class="brand" aria-label="Plitz Arcade" data-aria="Plitz Arcade"><svg class="brand-symbol"><use href="#i-brand"/></svg><strong>PLITZ</strong><span class="brand-rule"></span><span class="brand-sub">ARCADE</span></div>
-    <nav aria-label="Game controls" data-aria="Game controls">
-      <button class="toolbar-btn" id="audio" type="button" aria-label="Enable sound" data-aria="Enable sound" aria-pressed="false"><svg><use id="audio-icon" href="#i-muted"/></svg><span id="audio-label" data-msg="Sound off">Sound off</span></button>
-      <span class="nav-separator"></span>
-      <button class="toolbar-btn" id="help" type="button" aria-haspopup="dialog"><svg><use href="#i-keys"/></svg><span data-msg="Controls">Controls</span></button>
-      <button class="toolbar-btn pause-trigger" id="pause" type="button" aria-label="Pause race" data-aria="Pause race" hidden><svg><use href="#i-pause"/></svg><span data-msg="Pause">Pause</span></button>
-    </nav>
-  </header>
-
-  <main id="stage">
-    <canvas id="world" aria-label="Live view of Meridian Run race circuit" data-aria="Live view of Meridian Run race circuit"></canvas>
-    <div class="scene-shade"></div>
-    <section id="brief" aria-labelledby="game-title">
-      <div class="discipline"><i></i><span data-msg="Anti-gravity racing">Anti-gravity racing</span></div>
-      <h1 id="game-title">SLIPSTREAM</h1>
-      <p id="brief-copy" data-msg="Race four rivals through the sweeping turns of Meridian Run.">Race four rivals through the sweeping turns of Meridian Run.</p>
-      <div class="loadout"><label><span data-msg="Event">Event</span><select id="mode"><option value="race" data-msg="Circuit race">Circuit race</option><option value="relay">Midnight Relay</option></select></label><label><span data-msg="Handling">Handling</span><select id="profile"><option value="0" data-msg="Balanced">Balanced</option><option value="1" data-msg="Agile">Agile</option><option value="2" data-msg="Heavy">Heavy</option></select></label></div>
-      <div class="launch-row"><button type="button" class="primary launch" id="start" disabled><svg><use href="#i-play"/></svg><span id="start-label" data-msg="Loading engine">Loading engine</span><kbd>ENTER</kbd></button><a class="workshop-link" href="./workshop.html" data-msg="Track workshop">Track workshop</a></div><button type="button" id="load-save" class="text-action" hidden data-msg="Resume saved race">Resume saved race</button>
-    </section>
-
-    <section class="hud" id="hud" aria-label="Race instrumentation" data-aria="Race instrumentation" hidden>
-      <div class="hud-top"><div class="hud-panel" id="position-panel"><span class="label" data-msg="Position">Position</span><strong><span id="place">5</span><small> / 5</small></strong></div><div class="hud-panel"><span class="label" id="goal-label" data-msg="Lap">Lap</span><strong><span id="lap">1</span><small id="goal-total"> / 3</small></strong></div><div class="timer"><span class="label" id="timer-label" data-msg="Race time">Race time</span><strong id="time">0:00.00</strong></div></div>
-      <div class="relay-target" id="relay-target" hidden></div>
-      <div class="lap-track" aria-label="Lap progress" data-aria="Lap progress"><i id="lap-progress"></i></div>
-      <div id="race-notice" class="race-notice" hidden></div><div class="instruments"><div class="velocity"><strong id="speed">000</strong><span>KM/H</span></div><div class="reserve"><span data-msg="BOOST">BOOST</span><div id="boost-meter" role="meter" aria-label="Boost reserve" data-aria="Boost reserve" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i id="boost-fill"></i></div></div></div>
-    </section>
-    <div id="count" class="count" aria-hidden="true" hidden><small data-msg="Starting grid">Starting grid</small><b id="digit">3</b></div>
-
-    <section class="card-overlay" id="state-screen" hidden aria-labelledby="state-title">
-      <div class="state-card"><span id="state-kicker" class="discipline"><i></i><span data-msg="Race control">Race control</span></span><h2 id="state-title" data-msg="Race paused">Race paused</h2><p id="state-detail"></p>
-        <button class="primary" id="continue" type="button"><svg><use href="#i-play"/></svg><span data-msg="Resume race">Resume race</span></button>
-        <div class="state-actions"><button id="restart" type="button" data-msg="Restart race">Restart race</button><button id="save-race" type="button" data-msg="Save race">Save race</button><button id="menu" type="button" data-msg="Race briefing">Race briefing</button></div>
-      </div>
-    </section>
-    <div class="touch-pad" id="touch-pad" hidden>
-      <div class="touch-group"><button type="button" data-input="left" aria-label="Steer left" data-aria="Steer left"><svg><use href="#i-left"/></svg></button><button type="button" data-input="right" aria-label="Steer right" data-aria="Steer right"><svg><use href="#i-right"/></svg></button></div>
-      <div class="touch-group"><button type="button" data-input="brake" aria-label="Brake" data-aria="Brake" data-msg="BRK">BRK</button><button type="button" data-input="boost" aria-label="Boost" data-aria="Boost"><svg><use href="#i-boost"/></svg></button><button type="button" class="gas" data-input="gas" aria-label="Accelerate" data-aria="Accelerate" data-msg="GAS">GAS</button></div>
-    </div>
-  </main>
-
-  <footer id="course-strip">
-    <div class="course-name"><span class="label"><i class="flag"></i><span data-msg="Selected circuit">Selected circuit</span></span><strong>Meridian Run</strong></div>
-    <div class="course-facts"><div><span class="label" data-msg="Lap distance">Lap distance</span><strong>3.6 <small>KM</small></strong></div><div><span class="label" data-msg="Laps">Laps</span><strong>03</strong></div><div><span class="label" data-msg="Grid">Grid</span><strong>05 <small data-msg="PILOTS">PILOTS</small></strong></div></div>
-    <figure class="track-map" id="map-wrap" aria-label="Meridian Run circuit outline" data-aria="Meridian Run circuit outline"><svg id="map" viewBox="0 0 136 62" role="img" aria-label="Meridian Run track layout" data-aria="Meridian Run track layout"><path id="map-path"></path><circle id="map-start" r="3"></circle></svg></figure>
-  </footer>
-
-  <dialog id="controls" aria-labelledby="help-title">
-    <div class="dialog-head"><span class="discipline"><i></i><span data-msg="Pilot briefing">Pilot briefing</span></span><button type="button" class="close" id="close-help" aria-label="Close controls" data-aria="Close controls"><svg><use href="#i-close"/></svg></button></div>
-    <h2 id="help-title" data-msg="Controls">Controls</h2>
-    <dl class="keymap">
-      <div><dt data-msg="Accelerate">Accelerate</dt><dd><kbd>W</kbd> / <kbd>↑</kbd></dd></div>
-      <div><dt data-msg="Steer">Steer</dt><dd><kbd>A</kbd> <kbd>D</kbd> / <kbd>←</kbd> <kbd>→</kbd></dd></div>
-      <div><dt data-msg="Brake">Brake</dt><dd><kbd>S</kbd> / <kbd>↓</kbd></dd></div>
-      <div><dt data-msg="Boost">Boost</dt><dd><kbd>SPACE</kbd> / <kbd>SHIFT</kbd></dd></div>
-      <div><dt data-msg="Pause">Pause</dt><dd><kbd>ESC</kbd> / <kbd>P</kbd></dd></div>
-    </dl>
-    <p data-msg="On touchscreens, hold GAS and use the steering buttons. On a standard gamepad, steer with the left stick, accelerate with RT, brake with LT, and hold A to boost.">On touchscreens, hold GAS and use the steering buttons. On a standard gamepad, steer with the left stick, accelerate with RT, brake with LT, and hold A to boost.</p>
-    <label class="language-field"><span data-msg="Adaptive music">Adaptive music</span><input type="checkbox" id="music-on" checked></label>
-    <label class="language-field"><span data-msg="Language">Language</span><select id="language"><option value="en" lang="en">English</option><option value="es" lang="es">Español</option></select></label>
-  </dialog>
-  <div id="announcement" role="status" aria-live="polite" class="sr-only"></div>
-  <script type="module" src="./game.js"></script>
-  <output class="profiler" id="diagnostics" aria-label="Frame profiler" aria-live="off" hidden></output>
+<body>
+  <a href="./games/slipstream/index.html">Open Slipstream</a>
+  <script>location.replace(document.querySelector('a').href + location.search + location.hash);</script>
 </body>
 </html>
