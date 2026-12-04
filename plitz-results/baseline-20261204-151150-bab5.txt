@@ -1,0 +1,21 @@
+Plitz baseline | 934ca4c3895c39792bd87b88727272c6d1e1398d | 20261204-151150 UTC
+$ cargo run --locked --release -p engine-server -- profile 100000
+    Finished `release` profile [optimized] target(s) in 0.03s
+     Running `target/release/engine-server profile 100000`
+Simulation + state extraction: 100000 ticks, mean 599 ns, p50 430 ns, p95 590 ns, p99 621 ns, state signature bbeb82fa114176d4
+$ node scripts/check-physics-lab.mjs
+Physics lab verified in 1161834 bytes of Wasm: contacts, ray-picking, impulses, gravity, bounded spawns and reset.
+$ node scripts/check-stream-residency.mjs
+{
+  "speedMetersPerSecond": 116,
+  "laps": 3,
+  "totalChunks": 36,
+  "peakResident": 11,
+  "allGeometryBytes": 4981152,
+  "peakResidentBytes": 1578456,
+  "coldMisses": 8,
+  "subsequentVisibleMisses": 0,
+  "evictions": 107
+}
+$ node scripts/check-replay-parity.mjs
+Matched 10000 native/WASM snapshots (2320000 bytes), SHA-256 27562ad3dc0554ef3d6fc170c0d357ec42af44acda47f544487ac2b7d8f73f94

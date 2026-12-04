@@ -1,10 +1,14 @@
 # PlitzGaming
 
-[Play Slipstream on ChatGPT Sites](https://plitz-slipstream.tamoencherchatv.chatgpt.site) · [Engine checkpoint](ENGINE-STATUS.md)
+[Open Plitz Studio](site/studio.html) · [Play Slipstream on ChatGPT Sites](https://plitz-slipstream.tamoencherchatv.chatgpt.site) · [Engine checkpoint](ENGINE-STATUS.md)
 
 ![Meridian Run starting grid rendered by PlitzGaming](docs/slipstream-grid.webp)
 
 PlitzGaming is a modular Rust game engine with native and WebAssembly hosts. Slipstream is its playable reference application. Its track, hovercraft and race rules exercise the engine alongside independent world-streaming, navigation, physics and networking examples.
+
+## Plitz Studio prototype
+
+Open [Plitz Studio](site/studio.html) to create a separate blank or top-down project, arrange scene objects, inspect approximate bounds and collision behavior, edit transforms, and save projects in browser storage or export/import JSON. The asset shelf includes the built-in two-joint semaphore animation rig; its Inspector can play, scrub, and blend the existing Rust/WASM clip. Import PNG, JPEG, or WebP images as textured ground planes, or import cooked PM01 static meshes. Cook a static glTF/GLB first with `node scripts/cook-gltf.mjs model.gltf model.pmsh`; the current cooker does not support animated/skinned glTF or textured glTF materials. Image import is texture mapping, not photo-to-3D reconstruction, and the animation preview is not a general-purpose rig or clip authoring tool. The Tools menu lists Select, Move, Rotate, and Scale (Q/W/E/R); scale can be adjusted per axis in the Inspector. Playtest remains a lightweight walk-around simulation with WASD/arrow movement, jumping, and basic collisions against solid primitives. Studio projects are not yet compiled into playable games or connected to a general-purpose engine runtime.
 
 ## Use an engine system independently
 

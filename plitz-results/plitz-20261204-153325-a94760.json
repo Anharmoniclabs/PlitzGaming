@@ -1,0 +1,565 @@
+{
+  "fixture": "city-block-rigid-v1",
+  "fixture_sha256": "05b034a46810a84b0b7500264b09b0cb449027ee8bc2edeff7288cbd1c265512",
+  "started": "2026-12-04T15:25:55.045Z",
+  "repo_commit": "934ca4c3895c39792bd87b88727272c6d1e1398d",
+  "repo_tracked_changes": false,
+  "profile": {
+    "warmup_s": 3,
+    "sample_s": 15,
+    "passes": 5,
+    "tiers": [
+      0,
+      8,
+      32,
+      64,
+      128
+    ]
+  },
+  "client": {
+    "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "devicePixelRatio": 1
+  },
+  "engine": {
+    "engine": "Plitz Web",
+    "width": 1920,
+    "height": 1080,
+    "shadowSize": 1024,
+    "renderer": "ANGLE (Intel, Intel(R) Graphics (0x00007D67) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "webGLVersion": "WebGL 1.0 (OpenGL ES 2.0 Chromium)",
+    "antialias": true,
+    "samples": 4,
+    "shadowFilter": "3x3 PCF",
+    "camera": "orthographic",
+    "geometry": "rigid cube parts",
+    "partsPerActor": 6
+  },
+  "timing": "Elapsed wall time between engine frame submission callbacks, on the client",
+  "rows": [
+    {
+      "pass": 1,
+      "actors": 0,
+      "intervals": 900,
+      "elapsed_ms": 15000,
+      "fps": 60,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 16.9,
+      "max_ms": 18.8,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 9,
+        "shadowDrawCalls": 8,
+        "triangles": 108,
+        "shadowTriangles": 96,
+        "shadowSize": 1024,
+        "renderedFrames": 1126
+      }
+    },
+    {
+      "pass": 1,
+      "actors": 8,
+      "intervals": 900,
+      "elapsed_ms": 15000.1,
+      "fps": 60,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 16.9,
+      "max_ms": 17,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 57,
+        "shadowDrawCalls": 56,
+        "triangles": 684,
+        "shadowTriangles": 672,
+        "shadowSize": 1024,
+        "renderedFrames": 2208
+      }
+    },
+    {
+      "pass": 1,
+      "actors": 32,
+      "intervals": 901,
+      "elapsed_ms": 15016.5,
+      "fps": 60.001,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 16.9,
+      "max_ms": 18.7,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 201,
+        "shadowDrawCalls": 200,
+        "triangles": 2412,
+        "shadowTriangles": 2400,
+        "shadowSize": 1024,
+        "renderedFrames": 3290
+      }
+    },
+    {
+      "pass": 1,
+      "actors": 64,
+      "intervals": 900,
+      "elapsed_ms": 15000.2,
+      "fps": 59.999,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 16.9,
+      "max_ms": 17.4,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 393,
+        "shadowDrawCalls": 392,
+        "triangles": 4716,
+        "shadowTriangles": 4704,
+        "shadowSize": 1024,
+        "renderedFrames": 4372
+      }
+    },
+    {
+      "pass": 1,
+      "actors": 128,
+      "intervals": 900,
+      "elapsed_ms": 15000.2,
+      "fps": 59.999,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 17,
+      "max_ms": 22.6,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 777,
+        "shadowDrawCalls": 776,
+        "triangles": 9324,
+        "shadowTriangles": 9312,
+        "shadowSize": 1024,
+        "renderedFrames": 5454
+      }
+    },
+    {
+      "pass": 2,
+      "actors": 0,
+      "intervals": 900,
+      "elapsed_ms": 15000.1,
+      "fps": 60,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 16.9,
+      "max_ms": 17.6,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 9,
+        "shadowDrawCalls": 8,
+        "triangles": 108,
+        "shadowTriangles": 96,
+        "shadowSize": 1024,
+        "renderedFrames": 6535
+      }
+    },
+    {
+      "pass": 2,
+      "actors": 8,
+      "intervals": 900,
+      "elapsed_ms": 15000,
+      "fps": 60,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 17.4,
+      "max_ms": 23.1,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 57,
+        "shadowDrawCalls": 56,
+        "triangles": 684,
+        "shadowTriangles": 672,
+        "shadowSize": 1024,
+        "renderedFrames": 7616
+      }
+    },
+    {
+      "pass": 2,
+      "actors": 32,
+      "intervals": 899,
+      "elapsed_ms": 15000.2,
+      "fps": 59.933,
+      "p50_ms": 16.7,
+      "p95_ms": 16.9,
+      "p99_ms": 18.1,
+      "max_ms": 44,
+      "hitches_over_33ms": 1,
+      "hitches_per_minute": 4,
+      "stats": {
+        "drawCalls": 201,
+        "shadowDrawCalls": 200,
+        "triangles": 2412,
+        "shadowTriangles": 2400,
+        "shadowSize": 1024,
+        "renderedFrames": 8696
+      }
+    },
+    {
+      "pass": 2,
+      "actors": 64,
+      "intervals": 900,
+      "elapsed_ms": 15000.1,
+      "fps": 60,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 16.9,
+      "max_ms": 17,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 393,
+        "shadowDrawCalls": 392,
+        "triangles": 4716,
+        "shadowTriangles": 4704,
+        "shadowSize": 1024,
+        "renderedFrames": 9777
+      }
+    },
+    {
+      "pass": 2,
+      "actors": 128,
+      "intervals": 900,
+      "elapsed_ms": 15000,
+      "fps": 60,
+      "p50_ms": 16.7,
+      "p95_ms": 16.9,
+      "p99_ms": 16.9,
+      "max_ms": 18.9,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 777,
+        "shadowDrawCalls": 776,
+        "triangles": 9324,
+        "shadowTriangles": 9312,
+        "shadowSize": 1024,
+        "renderedFrames": 10858
+      }
+    },
+    {
+      "pass": 3,
+      "actors": 0,
+      "intervals": 900,
+      "elapsed_ms": 15000,
+      "fps": 60,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 16.9,
+      "max_ms": 19.6,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 9,
+        "shadowDrawCalls": 8,
+        "triangles": 108,
+        "shadowTriangles": 96,
+        "shadowSize": 1024,
+        "renderedFrames": 11940
+      }
+    },
+    {
+      "pass": 3,
+      "actors": 8,
+      "intervals": 900,
+      "elapsed_ms": 15000,
+      "fps": 60,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 16.9,
+      "max_ms": 17.8,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 57,
+        "shadowDrawCalls": 56,
+        "triangles": 684,
+        "shadowTriangles": 672,
+        "shadowSize": 1024,
+        "renderedFrames": 13022
+      }
+    },
+    {
+      "pass": 3,
+      "actors": 32,
+      "intervals": 900,
+      "elapsed_ms": 15000.2,
+      "fps": 59.999,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 17,
+      "max_ms": 19.1,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 201,
+        "shadowDrawCalls": 200,
+        "triangles": 2412,
+        "shadowTriangles": 2400,
+        "shadowSize": 1024,
+        "renderedFrames": 14103
+      }
+    },
+    {
+      "pass": 3,
+      "actors": 64,
+      "intervals": 900,
+      "elapsed_ms": 15000,
+      "fps": 60,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 16.9,
+      "max_ms": 17.2,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 393,
+        "shadowDrawCalls": 392,
+        "triangles": 4716,
+        "shadowTriangles": 4704,
+        "shadowSize": 1024,
+        "renderedFrames": 15185
+      }
+    },
+    {
+      "pass": 3,
+      "actors": 128,
+      "intervals": 900,
+      "elapsed_ms": 15000,
+      "fps": 60,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 17,
+      "max_ms": 18.7,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 777,
+        "shadowDrawCalls": 776,
+        "triangles": 9324,
+        "shadowTriangles": 9312,
+        "shadowSize": 1024,
+        "renderedFrames": 16267
+      }
+    },
+    {
+      "pass": 4,
+      "actors": 0,
+      "intervals": 900,
+      "elapsed_ms": 15000,
+      "fps": 60,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 16.9,
+      "max_ms": 16.9,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 9,
+        "shadowDrawCalls": 8,
+        "triangles": 108,
+        "shadowTriangles": 96,
+        "shadowSize": 1024,
+        "renderedFrames": 17349
+      }
+    },
+    {
+      "pass": 4,
+      "actors": 8,
+      "intervals": 901,
+      "elapsed_ms": 15016.6,
+      "fps": 60,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 16.9,
+      "max_ms": 18.1,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 57,
+        "shadowDrawCalls": 56,
+        "triangles": 684,
+        "shadowTriangles": 672,
+        "shadowSize": 1024,
+        "renderedFrames": 18431
+      }
+    },
+    {
+      "pass": 4,
+      "actors": 32,
+      "intervals": 900,
+      "elapsed_ms": 15000,
+      "fps": 60,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 16.9,
+      "max_ms": 19.5,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 201,
+        "shadowDrawCalls": 200,
+        "triangles": 2412,
+        "shadowTriangles": 2400,
+        "shadowSize": 1024,
+        "renderedFrames": 19512
+      }
+    },
+    {
+      "pass": 4,
+      "actors": 64,
+      "intervals": 900,
+      "elapsed_ms": 15000,
+      "fps": 60,
+      "p50_ms": 16.7,
+      "p95_ms": 16.9,
+      "p99_ms": 18.7,
+      "max_ms": 23.1,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 393,
+        "shadowDrawCalls": 392,
+        "triangles": 4716,
+        "shadowTriangles": 4704,
+        "shadowSize": 1024,
+        "renderedFrames": 20593
+      }
+    },
+    {
+      "pass": 4,
+      "actors": 128,
+      "intervals": 901,
+      "elapsed_ms": 15016.5,
+      "fps": 60.001,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 16.9,
+      "max_ms": 19,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 777,
+        "shadowDrawCalls": 776,
+        "triangles": 9324,
+        "shadowTriangles": 9312,
+        "shadowSize": 1024,
+        "renderedFrames": 21675
+      }
+    },
+    {
+      "pass": 5,
+      "actors": 0,
+      "intervals": 900,
+      "elapsed_ms": 15000.2,
+      "fps": 59.999,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 16.9,
+      "max_ms": 17.3,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 9,
+        "shadowDrawCalls": 8,
+        "triangles": 108,
+        "shadowTriangles": 96,
+        "shadowSize": 1024,
+        "renderedFrames": 22757
+      }
+    },
+    {
+      "pass": 5,
+      "actors": 8,
+      "intervals": 900,
+      "elapsed_ms": 15000,
+      "fps": 60,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 16.9,
+      "max_ms": 18.7,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 57,
+        "shadowDrawCalls": 56,
+        "triangles": 684,
+        "shadowTriangles": 672,
+        "shadowSize": 1024,
+        "renderedFrames": 23839
+      }
+    },
+    {
+      "pass": 5,
+      "actors": 32,
+      "intervals": 900,
+      "elapsed_ms": 15000,
+      "fps": 60,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 16.9,
+      "max_ms": 18.3,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 201,
+        "shadowDrawCalls": 200,
+        "triangles": 2412,
+        "shadowTriangles": 2400,
+        "shadowSize": 1024,
+        "renderedFrames": 24920
+      }
+    },
+    {
+      "pass": 5,
+      "actors": 64,
+      "intervals": 900,
+      "elapsed_ms": 15000,
+      "fps": 60,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 16.9,
+      "max_ms": 17,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 393,
+        "shadowDrawCalls": 392,
+        "triangles": 4716,
+        "shadowTriangles": 4704,
+        "shadowSize": 1024,
+        "renderedFrames": 26001
+      }
+    },
+    {
+      "pass": 5,
+      "actors": 128,
+      "intervals": 900,
+      "elapsed_ms": 15000,
+      "fps": 60,
+      "p50_ms": 16.7,
+      "p95_ms": 16.8,
+      "p99_ms": 16.9,
+      "max_ms": 18.5,
+      "hitches_over_33ms": 0,
+      "hitches_per_minute": 0,
+      "stats": {
+        "drawCalls": 777,
+        "shadowDrawCalls": 776,
+        "triangles": 9324,
+        "shadowTriangles": 9312,
+        "shadowSize": 1024,
+        "renderedFrames": 27082
+      }
+    }
+  ]
+}
