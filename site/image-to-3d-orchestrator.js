@@ -134,6 +134,9 @@ export function buildImageMeshGlb({ rgba, width, height, mask, imageDataUri, dep
   const cell = 1 / extent;
   const xStart = -width * cell / 2;
   const yStart = height * cell / 2;
+  const frontRelief = depthMap ? 0.05 : 0;
+  const backRelief = depthMap ? 0.03 : 0;
+  const normalRelief = 0.15;
   if (depthMap !== undefined &&
       (!(depthMap instanceof Float32Array) || depthMap.length !== width * height ||
        !depthMap.every(value => Number.isFinite(value) && value >= 0 && value <= 1))) {
@@ -178,8 +181,8 @@ export function buildImageMeshGlb({ rgba, width, height, mask, imageDataUri, dep
   function surfacePoint(x, y, front) {
     const surfaceDepth = vertexDepth ? vertexDepth[y * (width + 1) + x] : 0;
     const z = front
-      ? depth / 2 + surfaceDepth * 0.2
-      : -depth / 2 - surfaceDepth * 0.08;
+      ? depth / 2 + surfaceDepth * frontRelief
+      : -depth / 2 - surfaceDepth * backRelief;
     return [xStart + x * cell, yStart - y * cell, z];
   }
 
@@ -188,7 +191,9 @@ export function buildImageMeshGlb({ rgba, width, height, mask, imageDataUri, dep
     const zAt = (vx, vy) => {
       const index = vy * (width + 1) + vx;
       const value = vertexCounts?.[index] ? vertexDepth[index] : vertexDepth[y * (width + 1) + x];
-      return front ? depth / 2 + value * 0.2 : -depth / 2 - value * 0.08;
+      return front
+        ? depth / 2 + value * frontRelief
+        : -depth / 2 - value * backRelief;
     };
     const left = Math.max(0, x - 1);
     const right = Math.min(width, x + 1);
@@ -196,7 +201,9 @@ export function buildImageMeshGlb({ rgba, width, height, mask, imageDataUri, dep
     const bottom = Math.min(height, y + 1);
     const dzdx = (zAt(right, y) - zAt(left, y)) / Math.max(cell, (right - left) * cell);
     const dzdy = (zAt(x, top) - zAt(x, bottom)) / Math.max(cell, (bottom - top) * cell);
-    const normal = front ? [-dzdx, -dzdy, 1] : [dzdx, dzdy, -1];
+    const normal = front
+      ? [-dzdx * normalRelief, -dzdy * normalRelief, 1]
+      : [dzdx * normalRelief, dzdy * normalRelief, -1];
     const magnitude = Math.hypot(...normal);
     return normal.map(value => value / magnitude);
   }
@@ -231,8 +238,8 @@ export function buildImageMeshGlb({ rgba, width, height, mask, imageDataUri, dep
   function pixelUv(x, y) {
     const left = x / width;
     const right = (x + 1) / width;
-    const top = 1 - y / height;
-    const bottom = 1 - (y + 1) / height;
+    const top = y / height;
+    const bottom = (y + 1) / height;
     return { left, right, top, bottom };
   }
 
@@ -259,7 +266,7 @@ export function buildImageMeshGlb({ rgba, width, height, mask, imageDataUri, dep
       surfaceNormal(x, y, false), surfaceNormal(x + 1, y, false),
       surfaceNormal(x + 1, y + 1, false), surfaceNormal(x, y + 1, false),
     ]);
-    const center = [(x + 0.5) / width, 1 - (y + 0.5) / height];
+    const center = [(x + 0.5) / width, (y + 0.5) / height];
     const solidUv = [center, center, center, center];
     if (!occupied(x, y - 1)) {
       quad([

@@ -46,13 +46,14 @@ node scripts/train-background-segmenter.mjs
 The generated dataset is written to the ignored `target/background-removal-data/`;
 the deterministic model weights and five held-out demonstrations are exported to
 `site/assets/background-segmenter.json` and `examples/image-to-3d/`. On sampled
-synthetic test pixels, segmentation reports 99.79% balanced accuracy and 99.58%
-foreground IoU. Those numbers do **not** measure real-photo performance: this
-prototype may fail on real photos, gradients, shadows, hair, or low-contrast
-subjects. The depth network learns rounded synthetic shape priors from shading;
-on real images it creates a coarse full-volume approximation, not the hidden
-geometry of the photographed object or a 1:1 reconstruction. Use clear images and
-inspect both silhouette and depth before relying on the result.
+synthetic test pixels, segmentation reports 98.86% balanced accuracy and 97.73%
+foreground IoU; depth has 0.0282 RMSE on synthetic targets. The samples now
+include human-like silhouettes, but these scores do **not** measure real-photo
+performance: the prototype may fail on photos, shadows, hair, or low-contrast
+subjects. Mesh depth follows a smooth silhouette profile with a restrained
+learned correction to avoid the noisy relief seen in the prior render. It is
+still a coarse single-view approximation, not the hidden geometry of the object
+or a 1:1 reconstruction. Inspect real-image outputs before relying on them.
 
 | Demo | Input | Ground-truth mask | Model cutout | Full-depth mesh |
 | --- | --- | --- | --- | --- |

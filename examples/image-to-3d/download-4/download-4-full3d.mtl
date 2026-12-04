@@ -1,0 +1,4 @@
+newmtl Download4Material
+Kd 1.0 1.0 1.0
+map_Kd download-4-full3d-texture.png
+map_d download-4-full3d-texture.png

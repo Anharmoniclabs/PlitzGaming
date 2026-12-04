@@ -89,15 +89,16 @@ open **Image to 3D · prototype**, adjust the foreground threshold, then choose
 **Remove background** or **Create full 3D model**. Removal replaces the image
 asset and is undoable. Mesh creation adds a textured, closed, variable-depth
 volume as an editable glTF model, rather than a flat extrusion. The depth network
-predicts coarse front and back shape from synthetic shading; it is a plausible
-single-image approximation, not a 1:1 reconstruction or the true geometry of
-hidden surfaces.
+adds a small learned appearance correction to a smooth silhouette-aligned depth
+profile. This keeps image texture from turning into deep surface spikes. It is
+still a plausible single-image approximation, not a 1:1 reconstruction or the
+true geometry of hidden surfaces.
 
 The browser downloads the checked-in
 [`background-segmenter.json`](../site/assets/background-segmenter.json) from this
 site and runs it locally. The segmentation MLP has 157 parameters; the depth MLP
-has 193. Both are trained on procedural shapes, synthetic backgrounds and shaded
-depth surfaces. JavaScript orchestrates
+has 205. Both are trained on procedural shapes (including human-like silhouettes),
+synthetic backgrounds and depth profiles. JavaScript orchestrates
 bounded image resizing, per-pixel inference, alpha masking and closed mesh
 generation. This is not a general-purpose photo/depth model, and synthetic test
 scores do not predict performance on real photographs. Processing is limited to

@@ -585,7 +585,11 @@ async function processSelectedImage(action) {
     const meshPixels = meshCanvas.getContext('2d', { willReadFrequently: true })
       .getImageData(0, 0, meshCanvas.width, meshCanvas.height);
     const alpha = new Uint8Array(meshCanvas.width * meshCanvas.height);
-    const depthMask = Uint8Array.from(result.probabilities, value => Number(value >= threshold) * 255);
+    const depthMask = createMeshSilhouette(
+      Uint8Array.from(result.probabilities, value => Number(value >= threshold) * 255),
+      canvas.width,
+      canvas.height,
+    );
     const imageDepth = predictDepth(input.data, canvas.width, canvas.height, model, depthMask);
     const meshDepth = new Float32Array(meshCanvas.width * meshCanvas.height);
     for (let pixel = 0; pixel < alpha.length; pixel++) alpha[pixel] = meshPixels.data[pixel * 4 + 3];
@@ -605,6 +609,7 @@ async function processSelectedImage(action) {
       width: meshCanvas.width,
       height: meshCanvas.height,
       mask: silhouette,
+      depth: 0.03,
       depthMap: meshDepth,
       imageDataUri: `data:image/png;base64,${encodeBase64(textureBytes)}`,
     });

@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
 import {
-  averageForegroundColor, DEPTH_FEATURE_COUNT, edgeColor, FEATURE_COUNT,
+  averageForegroundColor, DEPTH_FEATURE_COUNT, edgeColor, FEATURE_COUNT, silhouetteDepth,
   predictDepth, probability, writeDepthFeatures, writeFeatures,
 } from '../site/background-segmenter.js';
 import {
@@ -13,6 +13,7 @@ import { parseGltf } from '../site/graphics/gltf.js';
 const hiddenSize = 12;
 const epochs = 22;
 const samplesPerClass = 96;
+const shapeFamilies = ['ellipse', 'rotated-rectangle', 'polygon', 'human'];
 
 function option(name, fallback) {
   const index = process.argv.indexOf(name);
@@ -51,16 +52,28 @@ function pointInPolygon(x, y, points) {
 }
 
 function makeShape(random, size, background) {
-  const centerX = randomBetween(random, 0.2, 0.8) * size;
-  const centerY = randomBetween(random, 0.2, 0.8) * size;
-  const radiusX = randomBetween(random, size * 0.13, size * 0.34);
-  const radiusY = randomBetween(random, size * 0.13, size * 0.34);
+  const type = Math.floor(random() * 4);
   const color = Array.from({ length: 3 }, () => Math.round(randomBetween(random, 24, 232)));
   if (Math.hypot(...color.map((channel, index) => channel - background[index])) < 96) {
     const channel = Math.floor(random() * 3);
     color[channel] = background[channel] < 128 ? 232 : 24;
   }
-  const type = Math.floor(random() * 3);
+  if (type === 3) {
+    const radiusX = randomBetween(random, size * 0.16, size * 0.22);
+    const radiusY = randomBetween(random, size * 0.34, size * 0.43);
+    return {
+      type,
+      centerX: randomBetween(random, radiusX + 1, size - radiusX - 1),
+      centerY: randomBetween(random, radiusY + 1, size - radiusY - 1),
+      radiusX,
+      radiusY,
+      color,
+    };
+  }
+  const centerX = randomBetween(random, 0.2, 0.8) * size;
+  const centerY = randomBetween(random, 0.2, 0.8) * size;
+  const radiusX = randomBetween(random, size * 0.13, size * 0.34);
+  const radiusY = randomBetween(random, size * 0.13, size * 0.34);
   if (type === 0) return { type, centerX, centerY, radiusX, radiusY, color };
   if (type === 1) return {
     type, centerX, centerY, radiusX, radiusY, color,
@@ -78,6 +91,37 @@ function makeShape(random, size, background) {
   return { type, centerX, centerY, radiusX, radiusY, color, points };
 }
 
+function segmentContains(x, y, start, end, radius) {
+  const dx = end[0] - start[0];
+  const dy = end[1] - start[1];
+  const lengthSquared = dx * dx + dy * dy;
+  const position = Math.max(0, Math.min(1,
+    ((x - start[0]) * dx + (y - start[1]) * dy) / lengthSquared));
+  return Math.hypot(x - (start[0] + position * dx), y - (start[1] + position * dy)) <= radius;
+}
+
+function containsPerson(shape, x, y) {
+  const localX = (x - shape.centerX) / shape.radiusX;
+  const localY = (y - shape.centerY) / shape.radiusY;
+  const ellipse = (centerX, centerY, radiusX, radiusY) =>
+    ((localX - centerX) / radiusX) ** 2 + ((localY - centerY) / radiusY) ** 2 <= 1;
+  const points = [
+    [-0.34, -0.5], [0.34, -0.5], [0.39, -0.23], [0.31, 0.26],
+    [0.24, 0.38], [-0.24, 0.38], [-0.31, 0.26], [-0.39, -0.23],
+  ];
+  return pointInPolygon(localX, localY, points) ||
+    ellipse(0, -0.72, 0.2, 0.17) ||
+    (Math.abs(localX) <= 0.1 && localY >= -0.6 && localY <= -0.45) ||
+    segmentContains(localX, localY, [-0.32, -0.39], [-0.68, 0.03], 0.1) ||
+    segmentContains(localX, localY, [-0.68, 0.03], [-0.64, 0.36], 0.075) ||
+    segmentContains(localX, localY, [0.32, -0.39], [0.68, 0.03], 0.1) ||
+    segmentContains(localX, localY, [0.68, 0.03], [0.64, 0.36], 0.075) ||
+    ellipse(-0.64, 0.4, 0.095, 0.1) || ellipse(0.64, 0.4, 0.095, 0.1) ||
+    segmentContains(localX, localY, [-0.19, 0.28], [-0.25, 0.82], 0.13) ||
+    segmentContains(localX, localY, [0.19, 0.28], [0.25, 0.82], 0.13) ||
+    ellipse(-0.29, 0.9, 0.18, 0.075) || ellipse(0.29, 0.9, 0.18, 0.075);
+}
+
 function contains(shape, x, y) {
   const dx = x - shape.centerX;
   const dy = y - shape.centerY;
@@ -92,22 +136,8 @@ function contains(shape, x, y) {
     const localY = -dx * sine + dy * cosine;
     return Math.abs(localX) <= shape.radiusX && Math.abs(localY) <= shape.radiusY;
   }
+  if (shape.type === 3) return containsPerson(shape, x, y);
   return pointInPolygon(x, y, shape.points);
-}
-
-function surfaceDepth(shape, x, y) {
-  const dx = x - shape.centerX;
-  const dy = y - shape.centerY;
-  let localX = dx;
-  let localY = dy;
-  if (shape.type === 1) {
-    const cosine = Math.cos(shape.angle);
-    const sine = Math.sin(shape.angle);
-    localX = dx * cosine + dy * sine;
-    localY = -dx * sine + dy * cosine;
-  }
-  const radius = (localX / shape.radiusX) ** 2 + (localY / shape.radiusY) ** 2;
-  return Math.max(0.08, Math.min(1, Math.sqrt(Math.max(0, 1 - radius))));
 }
 
 function generateSample(random, size) {
@@ -116,13 +146,16 @@ function generateSample(random, size) {
   const verticalSlopes = Array.from({ length: 3 }, () => randomBetween(random, -38, 38));
   const rgba = new Uint8Array(size * size * 4);
   const mask = new Uint8Array(size * size);
-  const depths = new Float32Array(size * size);
   const shape = makeShape(random, size, base);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const pixel = y * size + x;
-    const foreground = contains(shape, x + 0.5, y + 0.5);
-    const depth = foreground ? surfaceDepth(shape, x + 0.5, y + 0.5) : 0;
-    depths[pixel] = depth;
+    if (contains(shape, x + 0.5, y + 0.5)) mask[pixel] = 255;
+  }
+  const depths = silhouetteDepth(mask, size, size);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const pixel = y * size + x;
+    const foreground = mask[pixel] > 0;
+    const depth = depths[pixel];
     const texture = randomBetween(random, -7, 7);
     for (let channel = 0; channel < 3; channel++) {
       const background = base[channel] + slopes[channel] * (x / size - 0.5) +
@@ -132,9 +165,8 @@ function generateSample(random, size) {
         : background);
     }
     rgba[pixel * 4 + 3] = 255;
-    if (foreground) mask[pixel] = 255;
   }
-  return { rgba, mask, depths };
+  return { rgba, mask, depths, shapeType: shape.type };
 }
 
 const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
@@ -197,6 +229,8 @@ function createModel(random) {
       input: 'RGB pixels, average border RGB, absolute border-color difference, normalized coordinates',
       task: 'per-pixel foreground probability',
       epochs,
+      depthTask: 'smooth silhouette-aligned depth with a small learned appearance correction',
+      depthInput: 'segmentation features, foreground-color difference and normalized distance from the silhouette boundary',
     },
   };
 }
@@ -228,6 +262,7 @@ function makeDepthExamples(samples, random) {
   for (const sample of samples) {
     const edge = edgeColor(sample.rgba, sample.size, sample.size);
     const objectColor = averageForegroundColor(sample.rgba, sample.mask);
+    const shapeDepth = silhouetteDepth(sample.mask, sample.size, sample.size);
     const foreground = [];
     for (let index = 0; index < sample.mask.length; index++) {
       if (sample.mask[index]) foreground.push(index);
@@ -236,7 +271,7 @@ function makeDepthExamples(samples, random) {
       const index = foreground[Math.floor(random() * foreground.length)];
       const features = new Float32Array(DEPTH_FEATURE_COUNT);
       writeDepthFeatures(sample.rgba, sample.size, sample.size, index % sample.size,
-        Math.floor(index / sample.size), edge, objectColor, features);
+        Math.floor(index / sample.size), edge, objectColor, shapeDepth[index], features);
       examples.push({ features, label: sample.depths[index] });
     }
   }
@@ -386,7 +421,7 @@ async function main() {
     }
     await writeFile(path.join(output, imagePath), encodePng(size, size, 3, rgb));
     await writeFile(path.join(output, maskPath), encodePng(size, size, 1, bytesOf(sample.mask)));
-    manifest.push({ index, split, image: imagePath, mask: maskPath });
+    manifest.push({ index, split, shapeFamily: shapeFamilies[sample.shapeType], image: imagePath, mask: maskPath });
     splitCounts[split]++;
   }
   await writeFile(path.join(output, 'manifest.json'), JSON.stringify({
@@ -401,6 +436,11 @@ async function main() {
   const trainSamples = samples.filter(sample => sample.split === 'train');
   const validationSamples = samples.filter(sample => sample.split === 'validation');
   const testSamples = samples.filter(sample => sample.split === 'test');
+  const shapeCounts = Object.fromEntries(['train', 'validation', 'test'].map(split => [
+    split,
+    Object.fromEntries(shapeFamilies.map(family => [family, 0])),
+  ]));
+  for (const sample of samples) shapeCounts[sample.split][shapeFamilies[sample.shapeType]]++;
   const model = createModel(random);
   model.depth = createDepthModel(random);
   const trainingExamples = makeTrainingExamples(trainSamples, random);
@@ -413,6 +453,7 @@ async function main() {
   trainDepth(model.depth, depthTrainingExamples, 0.01, random);
   model.training.seed = seed;
   model.training.syntheticSamples = count;
+  model.training.shapeFamilies = shapeCounts;
   model.training.validation = evaluate(model, validationExamples);
   model.training.test = evaluate(model, testExamples);
   model.training.depthValidation = evaluateDepth(model.depth, depthValidationExamples);
@@ -435,6 +476,7 @@ async function main() {
       width: size,
       height: size,
       mask: silhouette,
+      depth: 0.03,
       depthMap: predictDepth(sample.rgba, size, size, model, silhouette),
       imageDataUri: dataUri,
     });
@@ -459,6 +501,7 @@ async function main() {
     model: modelPath,
     examples: examplesPath,
     samples: splitCounts,
+    shapeFamilies: shapeCounts,
     validation: model.training.validation,
     test: model.training.test,
     depthValidation: model.training.depthValidation,
