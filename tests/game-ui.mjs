@@ -52,6 +52,8 @@ test('localized player can drive, save, restore, finish and rematch using the Wa
     export function createRenderer() {
       return {
         render(snapshot) { globalThis.uiRenderedSnapshot = snapshot; },
+        setQuality() {},
+        recordFrame() {},
         trackPoint(t) { return { x: Math.cos(t * 2 * Math.PI), z: Math.sin(t * 2 * Math.PI) }; }
       };
     }

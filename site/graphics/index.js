@@ -8,3 +8,4 @@ export {
   sunMatrix,
   unprojectOrthographicPlane,
 } from './camera.js';
+export { createFrameBudget, drawingBufferLimits, fitDrawingBuffer } from './resolution.js';

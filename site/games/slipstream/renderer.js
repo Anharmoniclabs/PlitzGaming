@@ -1,3 +1,4 @@
+import {createFrameBudget, drawingBufferLimits, fitDrawingBuffer} from '../../graphics/resolution.js';
 // Slipstream turns Rust snapshots into a circuit, five hovercraft and a race camera.
 import {makeCourseMaterials,makePitMaterial} from './course-materials.js';
 import {makeRelayGate} from './relay-gate.js';
@@ -84,6 +85,8 @@ export function createRenderer(canvas,engine) {
  const pitModel=trackPose(track,30,10.05,-.02),relayMesh=makeRelayGate();
  let pitMesh=null,pitMaterial=null,padMaterials=null;
  let padList=null,padMesh=null;
+ const frameBudget = createFrameBudget();
+ let qualityMode = 'auto', activeGL = null, limits = drawingBufferLimits(null);
  let skyImage=null,backend=null,fallbackSurface=null,renderTarget=canvas,disposed=false;
  const stream=new ChunkStream({count:PIECES,size:CHUNK,capacity:11,
    load:id=>makeChunk(track,id),release:mesh=>backend.release(mesh)});
@@ -100,10 +103,25 @@ export function createRenderer(canvas,engine) {
     const ctx=renderTarget.getContext('2d',{alpha:false});
     if(!ctx)throw Error('A drawable graphics surface is required.');
     backend=createSoftware(ctx);
+    activeGL = null;
+    limits = drawingBufferLimits(null);
+    frameBudget.reset();
  }
  function open(){
     let gl=null;
-    try{gl=getGL();if(gl){backend=createGPU(gl);renderTarget=canvas;fallbackSurface?.remove();fallbackSurface=null;return;}}
+    try {
+      gl = getGL();
+      if (gl) {
+        backend = createGPU(gl);
+        activeGL = gl;
+        limits = drawingBufferLimits(gl);
+        frameBudget.reset();
+        renderTarget = canvas;
+        fallbackSurface?.remove();
+        fallbackSurface = null;
+        return;
+      }
+    }
     catch(error){console.warn('GPU renderer could not initialize.',error);}
     software(!!gl);
  }
@@ -119,13 +137,20 @@ export function createRenderer(canvas,engine) {
  canvas.addEventListener?.('webglcontextlost',lost);
  canvas.addEventListener?.('webglcontextrestored',restored);
  function resize() {
-   const cw=canvas.clientWidth||canvas.width, ch=canvas.clientHeight||canvas.height;
-   const ratio=Math.max(1,Math.min(globalThis.devicePixelRatio||1,1.65));
-   const budget=backend.backend==='webgl'?2_100_000:440_000;
-   const px=Math.min(ratio,Math.sqrt(budget/Math.max(1,cw*ch)));
-   const w=Math.max(1,Math.round(cw*px)),h=Math.max(1,Math.round(ch*px));
-   if(renderTarget.width!==w||renderTarget.height!==h){renderTarget.width=w;renderTarget.height=h;}
-   return [w,h];
+   const [width, height] = fitDrawingBuffer(
+     canvas.clientWidth, canvas.clientHeight, globalThis.devicePixelRatio,
+     qualityMode, backend.backend, frameBudget.scale, limits,
+   );
+   if (renderTarget.width !== width) renderTarget.width = width;
+   if (renderTarget.height !== height) renderTarget.height = height;
+   return [activeGL?.drawingBufferWidth || width, activeGL?.drawingBufferHeight || height];
+ }
+ function setQuality(mode) {
+   qualityMode = mode === 'uhd' || mode === 'perf' ? mode : 'auto';
+   frameBudget.reset();
+ }
+ function recordFrame(frameMs) {
+   if (qualityMode === 'auto') frameBudget.record(frameMs);
  }
  function render(g,t=0){
    if(disposed)return;
@@ -216,7 +241,7 @@ export function createRenderer(canvas,engine) {
    fallbackSurface?.remove();
  }
  return {
-   render, resize, dispose, assetsReady, trackPoint: track.point,
+   render, resize, setQuality, recordFrame, dispose, assetsReady, trackPoint: track.point,
    get streamingStats() {
      return {
        resident: stream.meshes.size,
@@ -226,7 +251,10 @@ export function createRenderer(canvas,engine) {
      };
    },
    get diagnostics() {
-     return {stream: stream.stats, rivals: {...rivalCounts}, materials: backend.materialStats || null};
+     const width = activeGL?.drawingBufferWidth || renderTarget.width;
+     const height = activeGL?.drawingBufferHeight || renderTarget.height;
+     return {resolution: {mode: qualityMode, width, height}, stream: stream.stats,
+       rivals: {...rivalCounts}, materials: backend.materialStats || null};
    },
    get backend() {
      return backend.backend;

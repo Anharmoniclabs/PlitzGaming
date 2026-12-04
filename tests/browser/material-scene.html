@@ -85,6 +85,55 @@ async function run() {
       overlay.dispose();
     }
 
+    // Each draw covers eight pixels with 64 texels. Linear sampling lands
+    // on a white stripe at the center. Level 3 averages four white and four
+    // black columns per pixel for a stable grey.
+    const stripes = document.createElement('canvas');
+    stripes.width = stripes.height = 64;
+    const stripeInk = stripes.getContext('2d');
+    stripeInk.fillStyle = 'black';
+    stripeInk.fillRect(0,0,64,64);
+    stripeInk.fillStyle = 'white';
+    for (let x=2; x<64; x+=8) stripeInk.fillRect(x,0,4,64);
+    const atlas = renderer.texture(stripes, {mipmaps:true});
+    const panel = x => ({mesh:tile, texture:atlas, unlit:true, castShadow:false,
+      model:modelMatrix([x,0,0],[1/16,0,0],[0,1/16,0])});
+    const smooth = panel(-.25), linear = {...panel(.25), sampleAtlas:false};
+    function checkPanels(items, expectedFilter) {
+      check(renderer.render({...scene, items}), 'Atlas scene did not render');
+      const average = pixel(-.25,0)[0], center = pixel(.25,0)[0];
+      check(average >= 123 && average <= 132 && center > 246,
+        'Unexpected atlas minification pixels: ' + [average,center]);
+      check(gl.getTexParameter(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER) === expectedFilter,
+        'Last draw did not apply its requested filter');
+      check(gl.getTexParameter(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER) === gl.LINEAR,
+        'Atlas magnification must stay linear');
+      check(gl.getError() === gl.NO_ERROR, 'Invalid atlas GL state');
+      return gl.getParameter(gl.TEXTURE_BINDING_2D);
+    }
+    const firstAtlas = checkPanels([linear,smooth], gl.LINEAR_MIPMAP_LINEAR);
+    check(checkPanels([smooth,linear], gl.LINEAR) === firstAtlas, 'Same atlas uploaded twice');
+
+    // A replacement with non-power-of-two dimensions needs level zero in WebGL 1.
+    const odd = document.createElement('canvas');
+    odd.width=63; odd.height=64;
+    const oddInk = odd.getContext('2d');
+    oddInk.fillStyle = 'lime';
+    oddInk.fillRect(0,0,odd.width,odd.height);
+    renderer.updateTexture(atlas,odd);
+    check(!gl.isTexture(firstAtlas), 'Texture update leaked old GPU storage');
+    renderer.render({...scene, items:[smooth]});
+    check(pixel(-.25,0)[1] > 246 && gl.getError() === gl.NO_ERROR, 'NPOT source failed to draw');
+    check(gl.getTexParameter(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER) === gl.LINEAR, 'NPOT atlas incomplete');
+    renderer.updateTexture(atlas,stripes);
+    checkPanels([linear,smooth], gl.LINEAR_MIPMAP_LINEAR);
+    const itemOptIn = renderer.texture(stripes);
+    smooth.texture=itemOptIn; linear.texture=itemOptIn; smooth.sampleAtlas=true;
+    const optInGPU = checkPanels([linear,smooth], gl.LINEAR_MIPMAP_LINEAR);
+    renderer.release(itemOptIn);
+    check(!gl.isTexture(optInGPU), 'Material texture release leaked GPU storage');
+    smooth.texture=atlas; linear.texture=atlas; delete smooth.sampleAtlas;
+
     renderer.updateTexture(texture, mask('#00ff00'));
     renderer.release(tile);
     const green = sample();
@@ -100,6 +149,7 @@ async function run() {
     await restored;
     const again = sample();
     check(JSON.stringify(again) === JSON.stringify(green), 'Restoring the context changed the scene');
+    checkPanels([linear,smooth], gl.LINEAR_MIPMAP_LINEAR);
     const info = gl.getExtension('WEBGL_debug_renderer_info');
     return {status:'passed', adapter:info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
       samples:first, restoredInk:again.ink};
