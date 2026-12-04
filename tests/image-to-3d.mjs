@@ -82,6 +82,24 @@ test('silhouette extrusion exports a textured, bounded GLB accepted by Studio', 
   }), /empty silhouette/);
 });
 
+test('bundled single-view GLBs map the top of each mesh to the top of its texture in Studio', async () => {
+  const examples = new URL('../models/image-to-3d/examples/', import.meta.url);
+  const files = [
+    ...(await readdir(examples)),
+    ...(await readdir(new URL('download-4/', examples))).map(name => `download-4/${name}`),
+  ].filter(name => /-(extruded|full3d)\.glb$/.test(name));
+  for (const file of files) {
+    const { positions, normals, uvs } = parseGltf(await readFile(new URL(file, examples))).meshes[0].primitives[0];
+    let top, bottom;
+    for (let i = 0; i < uvs.length / 2; i++) {
+      if (normals[3 * i + 2] < 0.9) continue;
+      if (top === undefined || positions[3 * i + 1] > positions[3 * top + 1]) top = i;
+      if (bottom === undefined || positions[3 * i + 1] < positions[3 * bottom + 1]) bottom = i;
+    }
+    assert.ok(uvs[2 * top + 1] < uvs[2 * bottom + 1], `${file} has vertically reversed texture coordinates`);
+  }
+});
+
 test('predicted depth creates a closed 3D surface with varying front and back geometry', () => {
   const width = 7;
   const height = 7;
