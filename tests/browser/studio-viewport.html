@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Plitz Studio 3D skin and texture fixture</title>
+<body><canvas id="test" style="width:800px;height:600px"></canvas><pre id="result">Running…</pre>
+<script type="module">
+async function run(){
+ const {StudioViewport}=await import('/site/studio-viewport.js');
+ const {createRigEngine}=await import('/site/rig-engine.js');
+
+ const canvas=document.getElementById('test');
+ const errors=[];const viewport=new StudioViewport(canvas,{onError:error=>errors.push(String(error))});
+ const texture=document.createElement('canvas');texture.width=texture.height=1;const ctx=texture.getContext('2d');ctx.fillStyle='#ff1010';ctx.fillRect(0,0,1,1);
+ const parts=[],views=[],accessors=[];let total=0;
+ const add=(array,componentType,type,count)=>{const pad=(4-total%4)%4;if(pad){parts.push(new Uint8Array(pad));total+=pad;}const bytes=new Uint8Array(array.buffer);const index=views.length;views.push({buffer:0,byteOffset:total,byteLength:bytes.length});parts.push(bytes);total+=bytes.length;accessors.push({bufferView:index,componentType,type,count});return accessors.length-1;};
+ const p=add(new Float32Array([-1,0,0,1,0,0,0,2,0]),5126,'VEC3',3);
+ const n=add(new Float32Array([0,0,1,0,0,1,0,0,1]),5126,'VEC3',3);
+ const uv=add(new Float32Array([0,0,1,0,.5,1]),5126,'VEC2',3);
+ const joints=add(new Uint16Array([1,0,0,0,1,0,0,0,1,0,0,0]),5123,'VEC4',3);
+ const weights=add(new Float32Array([1,0,0,0,1,0,0,0,1,0,0,0]),5126,'VEC4',3);
+ const times=add(new Float32Array([0,1]),5126,'SCALAR',2);
+ const positions=add(new Float32Array([0,0,0,3,0,0]),5126,'VEC3',2);
+ const buffer=new Uint8Array(total);let offset=0;for(const part of parts){buffer.set(part,offset);offset+=part.length;}
+ const b64=bytes=>btoa(String.fromCharCode(...bytes));
+ const gltf={asset:{version:'2.0'},buffers:[{byteLength:total,uri:'data:application/octet-stream;base64,'+b64(buffer)}],bufferViews:views,accessors,
+ images:[{uri:texture.toDataURL()}],textures:[{source:0}],materials:[{pbrMetallicRoughness:{baseColorTexture:{index:0}},doubleSided:true}],
+ meshes:[{primitives:[{attributes:{POSITION:p,NORMAL:n,TEXCOORD_0:uv,JOINTS_0:joints,WEIGHTS_0:weights},material:0}]}],
+ nodes:[{mesh:0,skin:0},{name:'root',children:[2]},{name:'tip'}],skins:[{joints:[1,2]}],scenes:[{nodes:[0,1]}],scene:0,
+ animations:[{name:'move',samplers:[{input:times,output:positions,interpolation:'LINEAR'}],channels:[{sampler:0,target:{node:2,path:'translation'}}]}]};
+ const object={id:1,type:'model',name:'Fixture',visible:true,position:[0,0,0],rotation:[0,0,0],scale:[3,3,3],color:'#ffffff',asset:{kind:'gltf',data:b64(new TextEncoder().encode(JSON.stringify(gltf)))}};
+ const project={objects:[object]};const options={width:800,height:600,view:'scene',zoom:2,panX:0,panY:0};
+ viewport.render(project,options);await viewport.readyAssets();viewport.render(project,options);
+ const gl=viewport.renderer.gl;const pixel=point=>{const bytes=new Uint8Array(4);gl.readPixels(Math.round(point.x),canvas.height-Math.round(point.y),1,1,gl.RGBA,gl.UNSIGNED_BYTE,bytes);return Array.from(bytes);};
+ const beforePoint=viewport.projectPoint(0,2,0);const before=pixel(beforePoint);const picked=viewport.pick(beforePoint.x,beforePoint.y);
+ const rig=await createRigEngine();rig.setRig(viewport.getModel(1).nodes);rig.setAnimation(viewport.getModel(1).animations[0]);viewport.setModelPose(1,rig.sample(.5,{loop:false}));viewport.render(project,options);
+ const afterPoint=viewport.projectPoint(4.5,2,0),after=pixel(afterPoint),old=pixel(beforePoint),pickedAfter=viewport.pick(afterPoint.x,afterPoint.y);
+ const result={before,after,old,picked,pickedAfter,stats:{...viewport.stats},errors,glError:gl.getError()};
+ if(before[0]<150||after[0]<150||before[1]>70||after[1]>70||picked!==1||pickedAfter!==1||errors.length||result.glError)throw Error(JSON.stringify(result));
+ async function checkMaterial(color,alphaMode){
+   ctx.clearRect(0,0,1,1);ctx.fillStyle=color;ctx.fillRect(0,0,1,1);
+   gltf.images[0].uri=texture.toDataURL();
+   gltf.materials[0].alphaMode=alphaMode;gltf.materials[0].alphaCutoff=.5;
+   object.asset.data=b64(new TextEncoder().encode(JSON.stringify(gltf)));
+   viewport.render(project,options);await viewport.readyAssets();viewport.render(project,options);
+   return pixel(beforePoint);
+ }
+ result.mask=await checkMaterial('rgba(255,16,16,0.6)','MASK');
+ result.maskHole=await checkMaterial('rgba(255,16,16,0.4)','MASK');
+ result.opaqueAlpha=await checkMaterial('rgba(255,16,16,0.4)','OPAQUE');
+ if(Math.abs(result.mask[0]-before[0])>3||result.maskHole[0]>60||Math.abs(result.opaqueAlpha[0]-before[0])>3)throw Error('glTF alpha modes: '+JSON.stringify(result));
+ texture.width=3;texture.height=1;
+ for(const [i,color]of ['#ff0000','#00ff00','#0000ff'].entries()){ctx.fillStyle=color;ctx.fillRect(i,0,1,1);}
+ gltf.images[0].uri=texture.toDataURL();
+ gltf.samplers=[{magFilter:9728,minFilter:9728,wrapS:10497,wrapT:33071}];gltf.textures[0].sampler=0;
+ // Three identical UVs isolate the sampler's repeat behavior outside [0,1].
+ const uvView=views[gltf.accessors[uv].bufferView];
+ new Float32Array(buffer.buffer,uvView.byteOffset,6).set([1.1,.5,1.1,.5,1.1,.5]);
+ gltf.buffers[0].uri='data:application/octet-stream;base64,'+b64(buffer);
+ object.asset.data=b64(new TextEncoder().encode(JSON.stringify(gltf)));
+ viewport.render(project,options);await viewport.readyAssets();viewport.render(project,options);
+ result.repeatedNpot=pixel(beforePoint);
+ if(result.repeatedNpot[0]<150||result.repeatedNpot[1]>50||result.repeatedNpot[2]>50)throw Error('NPOT repeat changed to clamp: '+JSON.stringify(result.repeatedNpot));
+ result.status='passed';
+ viewport.render(project,{...options,selected:1,showSkeleton:true,jointIndex:2});
+ if(gl.getError())throw Error('Skeleton overlay generated a WebGL error.');
+ viewport.dispose();
+ return result;
+}
+async function finish(result){
+  document.getElementById('result').textContent=JSON.stringify(result);
+  if(location.search==='?ci')await fetch('/result',{method:'POST',body:JSON.stringify(result)});
+}
+run().then(finish,error=>finish({status:'failed',error:String(error.stack||error)}));
+</script></body></html>

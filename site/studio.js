@@ -1,23 +1,41 @@
 import {
   MAX_OBJECTS, MAX_PROJECTS, OBJECT_TYPES, createProject, makeObject,
-  validateProject, validateProjectStore,
+  validateProject, validateProjectStore, validateImageBytes,
 } from './studio-model.js';
+import { createHistory } from './studio-history.js';
+import { createBrowserProjectStorage } from './studio-project-db.js';
+import { StudioViewport } from './studio-viewport.js';
+import { createRigEngine } from './rig-engine.js';
+import { parseGltf } from './graphics/gltf.js';
 import { createPlaytestState, stepPlaytest } from './studio-playtest.js';
 import { createEngine } from './engine.js';
 import { readProp } from './graphics/prop-mesh.js';
 import { STRIDE } from './graphics/mesh.js';
 
-const STORAGE_KEY = 'plitz.studio.projects.v1';
-const MAX_FILE_BYTES = 1_000_000;
+// Open lazily; export and editing remain available if browser storage fails.
+let storagePromise;
+let storageOpened = false;
+function storage() {
+  return storagePromise ??= createBrowserProjectStorage().then(store => {
+    storageOpened = true;
+    return store;
+  });
+}
+const MAX_FILE_BYTES = 24 * 1024 * 1024;
 const MAX_MESH_BYTES = 192 * 1024;
 const MAX_IMAGE_BYTES = 256 * 1024;
 const glyphs = {
   camera: '▣', light: '☼', player: '⚑', cube: '◧', sphere: '●', tree: '♣',
-  building: '▥', rig: '⌁', mesh: '⬡', image: '▧',
+  building: '▥', rig: '⌁', mesh: '⬡', image: '▧', model: '⬢',
 };
 const byId = id => document.getElementById(id);
 const canvas = byId('scene-canvas');
-const context = canvas.getContext('2d');
+let viewportRenderer;
+let rigRuntimePromise;
+let rigGeneration = 0;
+let rigRuntime;
+let rigBinding = null;
+const modelRigs = new Map();
 const state = {
   projects: [],
   project: null,
@@ -29,8 +47,6 @@ const state = {
   panY: 0,
   drag: null,
   play: null,
-  meshes: new Map(),
-  images: new Map(),
   animation: {
     engine: null,
     loading: null,
@@ -43,6 +59,19 @@ const state = {
     frame: 0,
   },
   dirty: true,
+  histories: new Map(),
+  ready: false,
+  transitionBusy: false,
+  saving: false,
+  editRevision: 0,
+  recovery: null,
+  recoveryPending: false,
+  recoveryTimer: 0,
+  snap: false,
+  axis: 'free',
+  importBusy: false,
+  clipIndex: 0,
+  jointIndex: null,
 };
 
 function message(text, error = false) {
@@ -55,12 +84,130 @@ function activeObject() {
   return state.project?.objects.find(object => object.id === state.selected) ?? null;
 }
 
-function setDirty() {
-  state.dirty = true;
+function currentHistory() {
+  return state.histories.get(state.project?.id);
+}
+
+function editingBlocked() {
+  return !state.ready || state.transitionBusy || state.recoveryPending;
+}
+
+function refreshWorkspaceAvailability() {
+  const blocked = editingBlocked();
+  byId('editor').inert = blocked;
+  document.querySelector('.commandbar').inert = blocked;
+  for (const id of ['project-switch', 'new-project', 'import-project', 'delete-project', 'save-project']) {
+    byId(id).disabled = blocked || state.saving || Boolean(state.play);
+  }
+  byId('playtest-button').disabled = blocked || state.saving;
+  byId('export-project').disabled = !state.project || !state.ready || state.transitionBusy || Boolean(state.play);
+  byId('recovery-restore').disabled = !state.recovery || state.transitionBusy;
+  byId('recovery-discard').disabled = !state.ready || state.transitionBusy;
+}
+
+function librarySnapshot() {
+  return validateProjectStore({ version: 1, activeId: state.project?.id, projects: state.projects });
+}
+
+function refreshHistoryControls() {
+  const history = currentHistory();
+  byId('undo').disabled = Boolean(state.play || state.drag) || !history?.canUndo;
+  byId('redo').disabled = Boolean(state.play || state.drag) || !history?.canRedo;
+  byId('undo').title = history?.canUndo ? `Undo ${history.undoLabel} (Ctrl/Cmd+Z)` : 'Undo (Ctrl/Cmd+Z)';
+  byId('redo').title = history?.canRedo ? `Redo ${history.redoLabel} (Ctrl/Cmd+Shift+Z)` : 'Redo (Ctrl/Cmd+Shift+Z)';
+  byId('duplicate-object').disabled = Boolean(state.play || state.drag) || !activeObject();
+  state.dirty = [...state.histories.values()].some(item => item.dirty);
   const indicator = byId('save-indicator');
-  indicator.textContent = 'Unsaved changes';
-  indicator.dataset.dirty = 'true';
+  indicator.textContent = state.dirty ? 'Unsaved changes' : 'Saved on this device';
+  indicator.dataset.dirty = String(state.dirty);
   indicator.dataset.error = 'false';
+  document.title = `${state.dirty ? '● ' : ''}${state.project?.name ?? 'Scene'} · Plitz Studio`;
+}
+
+async function checkpointRecovery() {
+  clearTimeout(state.recoveryTimer);
+  if (!state.project || state.drag || editingBlocked()) return;
+  const revision = state.editRevision;
+  try {
+    if (state.dirty) {
+      await (await storage()).saveRecovery(librarySnapshot());
+      if (revision === state.editRevision && state.dirty) {
+        byId('save-indicator').textContent = 'Draft recovered on reload · Save to keep';
+      }
+    } else {
+      await (await storage()).clearRecovery();
+    }
+  } catch (error) {
+    byId('save-indicator').textContent = 'Autosave unavailable · export your work';
+    byId('save-indicator').dataset.error = 'true';
+    message(`Could not autosave: ${error.message}`, true);
+  }
+}
+
+function scheduleRecovery() {
+  clearTimeout(state.recoveryTimer);
+  state.recoveryTimer = setTimeout(checkpointRecovery, 650);
+}
+
+function setDirty() {
+  state.editRevision++;
+  refreshHistoryControls();
+  scheduleRecovery();
+}
+
+function applyProjectSnapshot(project, selection) {
+  state.project = project;
+  state.projects = state.projects.map(item => item.id === project.id ? project : item);
+  state.selected = project.objects.some(item => item.id === selection) ? selection : null;
+  refreshProjectAssets();
+  refreshProjectControls();
+  byId('scene-title').textContent = project.name;
+  setView(state.view);
+  updateObjectListState();
+}
+
+function commitEdit(label, next, selection = state.selected) {
+  if (editingBlocked() || state.play || !currentHistory()) return false;
+  try {
+    const history = currentHistory();
+    const changed = history.execute(label, next, selection);
+    applyProjectSnapshot(history.current, history.selection);
+    setDirty();
+    if (changed) message(`${label}.`);
+    return changed;
+  } catch (error) {
+    applyProjectSnapshot(currentHistory().current, currentHistory().selection);
+    message(`Change rejected: ${error.message}`, true);
+    return false;
+  }
+}
+
+function editSelected(label, update) {
+  if (!activeObject() || state.play || state.drag) return;
+  const next = structuredClone(state.project);
+  update(next.objects.find(item => item.id === state.selected));
+  commitEdit(label, next);
+}
+
+function restoreHistory(direction) {
+  if (editingBlocked() || state.play || state.drag) return;
+  const restored = currentHistory()?.[direction]();
+  if (!restored) return;
+  applyProjectSnapshot(restored.project, restored.selection);
+  setDirty();
+  message(`${direction === 'undo' ? 'Undid' : 'Redid'} ${restored.label.toLowerCase()}.`);
+}
+
+function duplicateSelected() {
+  const source = activeObject();
+  if (!source || state.play || state.drag) return;
+  const next = structuredClone(state.project);
+  const duplicate = structuredClone(source);
+  duplicate.id = next.nextObjectId++;
+  duplicate.name = `${source.name.slice(0, 57)} (copy)`;
+  duplicate.position[0] = Math.min(10000, duplicate.position[0] + 1);
+  next.objects.push(duplicate);
+  commitEdit('Duplicate object', next, duplicate.id);
 }
 
 function refreshProjectControls() {
@@ -74,7 +221,9 @@ function refreshProjectControls() {
 function refreshObjectList() {
   const list = byId('object-list');
   if (!state.project) return;
-  list.replaceChildren(...state.project.objects.map(object => {
+  const query = byId('object-search').value.trim().toLowerCase();
+  list.replaceChildren(...state.project.objects.filter(object =>
+    `${object.name} ${OBJECT_TYPES[object.type].label}`.toLowerCase().includes(query)).map(object => {
     const item = document.createElement('li');
     const row = document.createElement('button');
     row.type = 'button';
@@ -98,24 +247,125 @@ function refreshObjectList() {
   byId('object-count').textContent = String(state.project.objects.length);
 }
 
+function selectedModelRig() { return modelRigs.get(`${state.project?.id}:${state.selected}`); }
+function animationDuration() { return selectedModelRig()?.model.animations[state.clipIndex]?.duration ?? 2; }
+
 function refreshAnimationControls() {
   const animation = state.animation;
-  const ready = Boolean(animation.engine);
+  const object = activeObject();
+  const model = object?.type === 'model';
+  const record = model ? selectedModelRig() : null;
+  const ready = model ? Boolean(record && rigRuntime) : Boolean(animation.engine);
+  const clips = record?.model.animations ?? [];
   const locked = Boolean(state.play);
   const play = byId('animation-play');
-  play.disabled = !ready || locked;
+  play.disabled = !ready || locked || (model && !clips.length);
   play.textContent = animation.playing ? 'Ⅱ Pause preview' : '▶ Play preview';
-  byId('animation-time').disabled = !ready || locked;
+  byId('animation-time').disabled = !ready || locked || (model && !clips.length);
   byId('animation-blend').disabled = !ready || locked;
+  byId('animation-time').max = String(animationDuration());
   byId('animation-time').value = animation.time.toFixed(2);
   byId('animation-blend').value = animation.blend.toFixed(2);
   byId('animation-time-label').textContent = `${animation.time.toFixed(2)} s`;
   byId('animation-blend-label').textContent = `${Math.round(animation.blend * 100)}%`;
+  byId('animation-description').textContent = model
+    ? `${record?.model.skins.length ?? 0} skins · ${record?.model.nodes.length ?? 0} nodes · ${clips.length} clips`
+    : 'Built-in two-joint semaphore rig.';
   byId('animation-status').textContent = animation.error
     ? `Animation preview unavailable: ${animation.error.message}`
-    : ready ? 'Using the existing Rust/WASM rig sampler.'
-      : animation.loading ? 'Loading the existing Rust/WASM rig sampler…'
-        : 'Loads the existing WASM animation sampler.';
+    : ready ? (model ? 'Rust/WASM 3D sampling · imported skin weights retained.' : 'Rust/WASM semaphore sampler.')
+      : 'Loading the Rust/WASM sampler…';
+  byId('animation-clip').disabled = !model || !clips.length || locked;
+  byId('animation-clip-row').hidden = !model;
+}
+
+function stopAnimation() {
+  state.animation.playing = false;
+  cancelAnimationFrame(state.animation.frame);
+}
+
+function rigNodes(model, overrides = []) {
+  const byNode = new Map(overrides.map(value => [value.node, value]));
+  return model.nodes.map((node, index) => {
+    const override = byNode.get(index);
+    return override ? { ...node, ...override, matrix: undefined, usesMatrix: false } : node;
+  });
+}
+
+async function prepareModelRigs() {
+  const generation = ++rigGeneration;
+  const project = state.project;
+  if (!project || !viewportRenderer) return;
+  const objects = project.objects.filter(object => object.type === 'model');
+  const wanted = new Set(objects.map(object => `${project.id}:${object.id}`));
+  for (const key of modelRigs.keys()) if (!wanted.has(key)) modelRigs.delete(key);
+  if (!objects.length) return;
+  try {
+    rigRuntimePromise ??= createRigEngine();
+    const runtime = await rigRuntimePromise;
+    if (generation !== rigGeneration || project !== state.project) return;
+    rigRuntime = runtime;
+    for (const object of objects) {
+      const key = `${project.id}:${object.id}`;
+      const model = viewportRenderer.getModel(object.id);
+      if (!model) continue;
+      const overrides = JSON.stringify(object.rigOverrides ?? []);
+      const previous = modelRigs.get(key);
+      if (previous?.model === model && previous.overrides === overrides) continue;
+      const nodes = rigNodes(model, object.rigOverrides);
+      modelRigs.set(key, { model, nodes, overrides });
+      runtime.setRig(nodes);
+      runtime.setAnimation(null);
+      viewportRenderer.setModelPose(object.id, runtime.sample(0, { blend: 0, loop: false }));
+      rigBinding = null;
+    }
+    if (activeObject()?.type === 'model') { refreshRigInspector(); sampleAnimation(); }
+    render();
+  } catch (error) { message(`Model rig: ${error.message}`, true); }
+}
+
+function bindModelAnimation(record) {
+  const binding = `${state.project.id}:${state.selected}:${state.clipIndex}:${record.overrides}`;
+  if (rigBinding !== binding) {
+    rigRuntime.setRig(record.nodes);
+    rigRuntime.setAnimation(record.model.animations[state.clipIndex] ?? null);
+    rigBinding = binding;
+  }
+}
+
+function quaternionFromEuler(degrees) {
+  const [x, y, z] = degrees.map(value => value * Math.PI / 360);
+  const cx=Math.cos(x),cy=Math.cos(y),cz=Math.cos(z),sx=Math.sin(x),sy=Math.sin(y),sz=Math.sin(z);
+  return [sx*cy*cz+cx*sy*sz, cx*sy*cz-sx*cy*sz, cx*cy*sz+sx*sy*cz, cx*cy*cz-sx*sy*sz];
+}
+function eulerFromQuaternion([x,y,z,w]) {
+  const m13=2*(x*z+y*w);
+  return [Math.atan2(2*(x*w-y*z),1-2*(x*x+y*y)), Math.asin(Math.max(-1,Math.min(1,m13))), Math.atan2(2*(z*w-x*y),1-2*(y*y+z*z))].map(v=>v*180/Math.PI);
+}
+
+function refreshRigInspector() {
+  const object = activeObject();
+  const record = selectedModelRig();
+  const model = object?.type === 'model' ? record?.model : null;
+  byId('rig-details').hidden = !model?.skins.length;
+  const clips = model?.animations ?? [];
+  byId('animation-clip').replaceChildren(...clips.map((clip,index)=>new Option(clip.name || `Clip ${index+1}`,String(index))));
+  state.clipIndex = Math.max(0, Math.min(state.clipIndex, clips.length - 1));
+  byId('animation-clip').value = String(state.clipIndex);
+  if (!model?.skins.length) return;
+  const joints = [...new Set(model.skins.flatMap(skin => skin.joints))];
+  if (!joints.includes(state.jointIndex)) state.jointIndex = joints[0];
+  byId('rig-joint').replaceChildren(...joints.map(index=>new Option(model.nodes[index].name || `Joint ${index}`,String(index))));
+  byId('rig-joint').value = String(state.jointIndex);
+  const node = record.nodes[state.jointIndex];
+  const values = { translation: node.translation, rotation: eulerFromQuaternion(node.rotation), scale: node.scale };
+  for (const input of document.querySelectorAll('[data-joint-vector]')) {
+    input.value = Number(values[input.dataset.jointVector][Number(input.dataset.axis)].toFixed(4));
+    input.disabled = Boolean(state.play || node.usesMatrix);
+  }
+  const parent = model.nodes[state.jointIndex].parent;
+  byId('rig-parent').textContent = parent >= 0 ? (model.nodes[parent].name || `Node ${parent}`) : 'Root';
+  byId('rig-note').textContent = node.usesMatrix ? 'This joint uses an explicit matrix. TRS editing is unavailable.' : 'Edit the rest pose. Mesh weights and inverse bind matrices stay with the imported skin.';
 }
 
 function loadAnimationEngine() {
@@ -143,6 +393,17 @@ function loadAnimationEngine() {
 
 function sampleAnimation() {
   const animation = state.animation;
+  if (activeObject()?.type === 'model') {
+    const record = selectedModelRig();
+    if (!record || !rigRuntime) return false;
+    try {
+      bindModelAnimation(record);
+      viewportRenderer.setModelPose(state.selected, rigRuntime.sample(animation.time, { blend: animation.blend, loop: byId('animation-loop').checked }));
+      refreshAnimationControls();
+      render();
+      return true;
+    } catch (error) { stopAnimation(); animation.error = error; refreshAnimationControls(); return false; }
+  }
   if (!animation.engine) return false;
   try {
     const pose = animation.engine.rigPose(animation.time, animation.blend);
@@ -169,9 +430,14 @@ function animationFrame(time) {
   if (!animation.playing) return;
   const delta = Math.min(0.05, Math.max(0, (time - animation.lastTime) / 1000));
   animation.lastTime = time;
-  animation.time = (animation.time + delta) % 2;
+  const duration = Math.max(0.001, animationDuration());
+  animation.time += delta;
+  if (animation.time > duration) {
+    if (byId('animation-loop').checked) animation.time %= duration;
+    else { animation.time = duration; stopAnimation(); }
+  }
   if (!sampleAnimation()) return;
-  animation.frame = requestAnimationFrame(animationFrame);
+  if (animation.playing) animation.frame = requestAnimationFrame(animationFrame);
 }
 
 function toggleAnimationPreview() {
@@ -182,7 +448,7 @@ function toggleAnimationPreview() {
     refreshAnimationControls();
     return;
   }
-  if (!animation.engine) {
+  if (activeObject()?.type !== 'model' && !animation.engine) {
     loadAnimationEngine();
     return;
   }
@@ -205,37 +471,9 @@ function encodeBase64(bytes) {
   return btoa(binary);
 }
 
-function meshBounds(vertices) {
-  const min = [Infinity, Infinity, Infinity];
-  const max = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < vertices.length; i += STRIDE) {
-    for (let axis = 0; axis < 3; axis++) {
-      min[axis] = Math.min(min[axis], vertices[i + axis]);
-      max[axis] = Math.max(max[axis], vertices[i + axis]);
-    }
-  }
-  return max.map((value, axis) => value - min[axis]);
-}
-
 function refreshProjectAssets() {
-  state.meshes.clear();
-  state.images.clear();
-  for (const object of state.project?.objects ?? []) {
-    if (object.type === 'mesh') {
-      const vertices = readProp(decodeBase64(object.asset.data));
-      state.meshes.set(object.id, { vertices, bounds: meshBounds(vertices) });
-    } else if (object.type === 'image') {
-      const image = new Image();
-      image.onload = render;
-      image.onerror = () => {
-        if (state.project?.objects.some(item => item.id === object.id && item.asset === object.asset)) {
-          message(`Could not decode image asset “${object.name}”.`, true);
-        }
-      };
-      image.src = `data:${object.asset.mime};base64,${object.asset.data}`;
-      state.images.set(object.id, image);
-    }
-  }
+  viewportRenderer?.load(state.project);
+  prepareModelRigs();
 }
 
 function refreshInspector() {
@@ -248,6 +486,8 @@ function refreshInspector() {
   byId('object-name').value = object.name;
   byId('object-type').textContent = OBJECT_TYPES[object.type].label;
   byId('object-color').value = object.color;
+  byId('object-color').disabled = Boolean(state.play) || ['image', 'mesh'].includes(object.type);
+  byId('object-color').title = ['image', 'mesh'].includes(object.type) ? 'This asset retains its imported colors.' : 'Object color';
   byId('object-visible').checked = object.visible;
   const dimensions = {
     camera: [0.3, 0.3, 0.3],
@@ -258,16 +498,18 @@ function refreshInspector() {
     tree: [0.8, 2, 0.8],
     building: [1.24, 2, 1.24],
     rig: [0.82, 0.82, 0.05],
-    mesh: state.meshes.get(object.id)?.bounds ?? [1, 1, 1],
+    mesh: viewportRenderer?.modelBounds(object.id) ?? [1, 1, 1],
     image: [2, 0.02, 2],
+    model: viewportRenderer?.modelBounds(object.id) ?? [1, 1, 1],
   }[object.type].map((size, axis) => size * object.scale[axis]);
   byId('asset-detail-type').textContent = ({
     player: 'Scene spawn marker',
     rig: 'Built-in two-joint planar WASM rig',
     mesh: 'Imported static PM01 mesh',
     image: 'Imported image-texture plane',
+    model: 'glTF scene · textured 3D model',
   })[object.type] ?? `Built-in ${OBJECT_TYPES[object.type].label.toLowerCase()}`;
-  byId('asset-detail-bounds').textContent = `${bounds.map(size => size.toFixed(2)).join(' × ')} m`;
+  byId('asset-detail-bounds').textContent = `${dimensions.map(size => size.toFixed(2)).join(' × ')} m`;
   byId('asset-detail-collision').textContent =
     ['cube', 'building', 'sphere', 'tree'].includes(object.type) ? 'Solid in playtest' : 'No collider';
   for (const input of document.querySelectorAll('[data-vector]')) {
@@ -275,7 +517,9 @@ function refreshInspector() {
     input.value = Number(values[Number(input.dataset.axis)].toFixed(2));
   }
   const animationPanel = byId('animation-details');
-  animationPanel.hidden = object.type !== 'rig';
+  animationPanel.hidden = !['rig', 'model'].includes(object.type);
+  refreshRigInspector();
+  if (['rig', 'model'].includes(object.type)) refreshAnimationControls();
   if (object.type === 'rig') {
     refreshAnimationControls();
     if (!state.animation.engine && !state.animation.loading && !state.animation.error) {
@@ -285,9 +529,13 @@ function refreshInspector() {
 }
 
 function selectObject(id) {
+  if (state.selected !== id) { stopAnimation(); state.animation.time = 0; state.animation.error = null; state.clipIndex = 0; }
   state.selected = id;
+  currentHistory()?.select(id);
+  refreshHistoryControls();
   refreshObjectList();
   refreshInspector();
+  if (activeObject()?.type === 'model') sampleAnimation();
   render();
 }
 
@@ -298,6 +546,7 @@ function updateObjectListState() {
 }
 
 function createSceneObject(type, asset = null, customName = null, scale = null) {
+  if (state.play || state.drag) return;
   if (!state.project || state.project.objects.length >= MAX_OBJECTS) {
     message(`A scene can contain up to ${MAX_OBJECTS} objects.`, true);
     return;
@@ -321,35 +570,28 @@ function createSceneObject(type, asset = null, customName = null, scale = null) 
     asset,
   );
   if (scale) object.scale = [...scale];
-  validateProject({
+  const next = {
     ...state.project,
     nextObjectId: id + 1,
     objects: [...state.project.objects, object],
-  });
-  state.project.nextObjectId = id + 1;
-  state.project.objects.push(object);
-  if (object.type === 'mesh' || object.type === 'image') refreshProjectAssets();
-  state.selected = object.id;
-  setDirty();
-  updateObjectListState();
-  message(`${name} added to the scene.`);
-  return object;
+  };
+  if (commitEdit(`Add ${name}`, next, object.id)) return object;
 }
 
 function removeSelected() {
   const object = activeObject();
-  if (!object) return;
-  state.project.objects = state.project.objects.filter(item => item.id !== object.id);
-  if (object.type === 'mesh' || object.type === 'image') refreshProjectAssets();
-  state.selected = null;
-  setDirty();
-  updateObjectListState();
-  message(`${object.name} removed.`);
+  if (!object || state.play || state.drag) return;
+  const next = { ...state.project, objects: state.project.objects.filter(item => item.id !== object.id) };
+  commitEdit(`Delete ${object.name}`, next, null);
 }
 
-function deleteProject() {
+async function deleteProject() {
+  if (editingBlocked() || state.play || state.drag || state.importBusy || state.saving) return;
   const project = state.project;
   if (!project || !window.confirm(`Delete “${project.name}” from this browser?`)) return;
+  state.transitionBusy = true;
+  clearTimeout(state.recoveryTimer);
+  refreshWorkspaceAvailability();
   try {
     const remaining = state.projects.filter(item => item.id !== project.id);
     const next = remaining[0] ?? createProject('Untitled Game');
@@ -358,8 +600,10 @@ function deleteProject() {
       activeId: next.id,
       projects: remaining.length ? remaining : [next],
     });
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(library));
+    await (await storage()).save(library);
+    for (const saved of library.projects) state.histories.get(saved.id)?.markSaved(saved);
     state.projects = library.projects;
+    state.histories.delete(project.id);
     setProject(state.projects.find(item => item.id === library.activeId));
     state.dirty = false;
     byId('save-indicator').textContent = 'Project loaded';
@@ -368,17 +612,25 @@ function deleteProject() {
     message(`Deleted “${project.name}”.`);
   } catch (error) {
     message(`Could not delete project: ${error.message}`, true);
+  } finally {
+    state.transitionBusy = false;
+    refreshWorkspaceAvailability();
+    if (state.dirty) scheduleRecovery();
   }
 }
 
-function setProject(project) {
+function setProject(project, { saved = true } = {}) {
+  if (state.drag) cancelDrag();
   state.project = validateProject(project);
+  if (!state.histories.has(project.id)) {
+    state.histories.set(project.id, createHistory(state.project, { saved }));
+  }
   if (!state.projects.some(item => item.id === state.project.id)) {
     state.projects.unshift(state.project);
   } else {
     state.projects = state.projects.map(item => item.id === state.project.id ? state.project : item);
   }
-  state.selected = null;
+  state.selected = currentHistory().selection;
   state.panX = 0;
   state.panY = 0;
   state.zoom = 1;
@@ -394,42 +646,39 @@ function setProject(project) {
   );
   refreshProjectControls();
   updateObjectListState();
+  refreshHistoryControls();
 }
 
 function readProjectLibrary() {
-  const stored = localStorage.getItem(STORAGE_KEY);
-  if (!stored) return null;
-  let parsed;
-  try {
-    parsed = JSON.parse(stored);
-  } catch {
-    throw new TypeError('Saved project library could not be read as JSON.');
-  }
-  return validateProjectStore(parsed);
+  return storage().then(store => store.readSaved());
 }
 
-function saveProject() {
-  if (!state.project) return;
+async function saveProject() {
+  if (!state.ready || state.transitionBusy || state.saving || !state.project || state.play || state.drag || state.importBusy) return;
+  if (state.recoveryPending) {
+    message('Restore or discard the recovered draft before saving.', true);
+    return;
+  }
+  state.saving = true;
+  clearTimeout(state.recoveryTimer);
+  refreshWorkspaceAvailability();
   try {
-    const project = validateProject(state.project);
-    const projects = state.projects.map(item => item.id === project.id ? project : item);
-    if (!projects.some(item => item.id === project.id)) projects.unshift(project);
-    if (projects.length > MAX_PROJECTS) throw new RangeError(`Keep at most ${MAX_PROJECTS} projects in this browser.`);
-    const library = validateProjectStore({ version: 1, activeId: project.id, projects });
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(library));
-    state.projects = library.projects;
-    state.project = project;
-    state.dirty = false;
-    const indicator = byId('save-indicator');
-    indicator.textContent = 'Saved on this device';
-    indicator.dataset.dirty = 'false';
-    indicator.dataset.error = 'false';
-    refreshProjectControls();
-    message(`Saved “${project.name}” on this device.`);
+    const snapshot = librarySnapshot();
+    await (await storage()).save(snapshot);
+    for (const project of snapshot.projects) {
+      const history = state.histories.get(project.id);
+      history?.markSaved(project);
+    }
+    refreshHistoryControls();
+    message(`Saved “${state.project.name}” and the project library on this device.`);
   } catch (error) {
-    byId('save-indicator').textContent = 'Save failed';
+    byId('save-indicator').textContent = 'Save failed · export your work';
     byId('save-indicator').dataset.error = 'true';
     message(`Could not save project: ${error.message}`, true);
+  } finally {
+    state.saving = false;
+    refreshWorkspaceAvailability();
+    if (state.dirty) scheduleRecovery();
   }
 }
 
@@ -454,6 +703,7 @@ function safeFilename(name) {
 }
 
 function newProject() {
+  if (editingBlocked() || state.saving || state.importBusy) return;
   if (state.projects.length >= MAX_PROJECTS) {
     message(`This browser can hold up to ${MAX_PROJECTS} projects. Delete a project before creating another.`, true);
     return;
@@ -463,8 +713,8 @@ function newProject() {
   try {
     const project = createProject(byId('new-project-name').value, byId('new-project-template').value);
     state.projects.unshift(project);
-    setProject(project);
-    state.dirty = true;
+    setProject(project, { saved: false });
+    setDirty();
     byId('save-indicator').textContent = 'Unsaved project';
     byId('save-indicator').dataset.dirty = 'true';
     byId('new-project-dialog').close();
@@ -475,22 +725,26 @@ function newProject() {
 }
 
 async function importProject(file) {
-  if (!file) return;
+  if (editingBlocked() || state.saving || !file || state.play || state.importBusy) return;
+  state.importBusy = true;
   try {
-    if (file.size > MAX_FILE_BYTES) throw new RangeError('Project files must be smaller than 1 MB.');
+    if (file.size > MAX_FILE_BYTES) throw new RangeError('Project files must be smaller than 24 MiB.');
     const imported = validateProject(JSON.parse(await file.text()));
+    await decodeProjectImages(imported);
+    if (state.play) throw new Error('Stop playtest before importing a project.');
     if (state.projects.length >= MAX_PROJECTS) throw new RangeError(`This browser can hold up to ${MAX_PROJECTS} projects.`);
     imported.id = `import-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     imported.name = imported.name.length > 54 ? `${imported.name.slice(0, 54)} (copy)` : `${imported.name} (copy)`;
     state.projects.unshift(imported);
-    setProject(imported);
-    state.dirty = true;
+    setProject(imported, { saved: false });
+    setDirty();
     byId('save-indicator').textContent = 'Imported · save to keep';
     byId('save-indicator').dataset.dirty = 'true';
     message(`Imported “${imported.name}”. Save it to keep the copy in this browser.`);
   } catch (error) {
     message(`Could not import project: ${error.message}`, true);
   } finally {
+    state.importBusy = false;
     byId('project-file').value = '';
   }
 }
@@ -512,7 +766,9 @@ async function imageDimensions(file) {
 }
 
 async function importAsset(file) {
-  if (!file) return;
+  if (editingBlocked() || !file || state.play || state.importBusy) return;
+  const targetProject = state.project;
+  state.importBusy = true;
   try {
     if (!state.project) throw new Error('Create or open a project before importing assets.');
     if (state.project.objects.length >= MAX_OBJECTS) {
@@ -521,7 +777,14 @@ async function importAsset(file) {
     let type;
     let asset;
     let scale = null;
-    if (file.name.toLowerCase().endsWith('.pmsh')) {
+    if (/\.(gltf|glb)$/i.test(file.name)) {
+      if (file.size > 8 * 1024 * 1024) throw new RangeError('glTF/GLB files must be no larger than 8 MiB.');
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const model = parseGltf(bytes);
+      await decodeModelImages(model);
+      type = 'model';
+      asset = { kind: 'gltf', data: encodeBase64(bytes) };
+    } else if (file.name.toLowerCase().endsWith('.pmsh')) {
       if (file.size > MAX_MESH_BYTES) throw new RangeError('PM01 mesh files must be smaller than 192 KiB.');
       const bytes = new Uint8Array(await file.arrayBuffer());
       const vertices = readProp(bytes);
@@ -532,29 +795,53 @@ async function importAsset(file) {
       asset = { kind: 'pmsh', data: encodeBase64(bytes) };
     } else {
       if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-        throw new TypeError('Choose a cooked .pmsh mesh or PNG, JPEG, or WebP image. Cook static glTF/GLB with node scripts/cook-gltf.mjs first.');
+        throw new TypeError('Choose a self-contained glTF/GLB model, cooked .pmsh mesh, or PNG, JPEG, or WebP image.');
       }
       if (file.size > MAX_IMAGE_BYTES) throw new RangeError('Image files must be smaller than 256 KiB.');
-      const [width, height] = await imageDimensions(file);
       const bytes = new Uint8Array(await file.arrayBuffer());
+      const metadata = validateImageBytes(bytes, file.type);
+      const [width, height] = await imageDimensions(file);
+      if (!((width === metadata.width && height === metadata.height) || (file.type === 'image/jpeg' && width === metadata.height && height === metadata.width))) throw new Error('Image dimensions do not match its header.');
       type = 'image';
       asset = { kind: 'image', mime: file.type, data: encodeBase64(bytes) };
-      scale = [1, 1, height / width];
+      scale = [Math.max(0.01, width / Math.max(width, height)), 1, Math.max(0.01, height / Math.max(width, height))];
     }
+    if (state.project !== targetProject || state.play) throw new Error('The scene changed during import. Import the asset again in the intended scene.');
     const basename = file.name.replace(/\.[^.]+$/, '').trim().slice(0, 64);
     if (!createSceneObject(type, asset, basename || OBJECT_TYPES[type].label, scale)) return;
     message(`Imported ${file.name} into the scene.`);
   } catch (error) {
     message(`Could not import asset: ${error.message}`, true);
   } finally {
+    state.importBusy = false;
     byId('asset-file').value = '';
+  }
+}
+
+async function decodeModelImages(model) {
+  for (const image of model.images) {
+    const [width, height] = await imageDimensions(new Blob([image.bytes], { type: image.mime }));
+    if (!((width === image.width && height === image.height) || (image.mime === 'image/jpeg' && width === image.height && height === image.width))) {
+      throw new Error('Model texture dimensions do not match the image header.');
+    }
+  }
+}
+
+async function decodeProjectImages(project) {
+  for (const object of project.objects) {
+    if (object.type === 'model') { await decodeModelImages(parseGltf(decodeBase64(object.asset.data))); continue; }
+    if (object.type !== 'image') continue;
+    const bytes = decodeBase64(object.asset.data);
+    const metadata = validateImageBytes(bytes, object.asset.mime);
+    const [width, height] = await imageDimensions(new Blob([bytes], { type: object.asset.mime }));
+    if (!((width === metadata.width && height === metadata.height) || (object.asset.mime === 'image/jpeg' && width === metadata.height && height === metadata.width))) throw new Error(`Invalid dimensions for ${object.name}.`);
   }
 }
 
 function createAssetShelf() {
   const shelf = byId('asset-list');
   shelf.replaceChildren(...Object.entries(OBJECT_TYPES)
-    .filter(([type]) => !['camera', 'light', 'mesh', 'image'].includes(type))
+    .filter(([type]) => !['camera', 'light', 'mesh', 'image', 'model'].includes(type))
     .map(([type, definition]) => {
       const card = document.createElement('button');
       card.type = 'button';
@@ -574,6 +861,7 @@ function createAssetShelf() {
 }
 
 function setView(view) {
+  if (state.drag) cancelDrag();
   state.view = view;
   for (const [id, value] of [['scene-view', 'scene'], ['map-view', 'map']]) {
     const button = byId(id);
@@ -581,7 +869,7 @@ function setView(view) {
     button.classList.toggle('active', active);
     button.setAttribute('aria-selected', String(active));
   }
-  byId('view-label').textContent = view === 'scene' ? 'PERSPECTIVE · GRID 1 M' : 'TOP VIEW · GRID 1 M';
+  byId('view-label').textContent = view === 'scene' ? 'ISOMETRIC · GRID 1 M' : 'TOP VIEW · GRID 1 M';
   const label = view === 'scene' ? 'Scene' : 'Map';
   const breadcrumb = byId('breadcrumb');
   breadcrumb.replaceChildren(document.createTextNode(state.project?.name ?? 'Untitled Game'));
@@ -592,6 +880,7 @@ function setView(view) {
 }
 
 function setTool(tool) {
+  if (state.drag) cancelDrag();
   state.tool = tool;
   document.querySelector('.canvas-wrap').dataset.tool = tool;
   for (const button of document.querySelectorAll('[data-tool]')) {
@@ -626,7 +915,7 @@ function updatePlaytestControls(active) {
   for (const id of [
     'project-switch', 'new-project', 'import-project', 'export-project', 'delete-project',
     'save-project', 'add-object', 'scene-view', 'map-view', 'frame-scene', 'tool-menu-toggle',
-    'asset-import',
+    'asset-import', 'sample-model', 'snap-toggle', 'snap-step', 'transform-axis', 'focus-selected', 'rename-project', 'shortcuts-toggle',
   ]) {
     byId(id).disabled = active;
   }
@@ -637,11 +926,18 @@ function updatePlaytestControls(active) {
   }
   byId('project-file').disabled = active;
   byId('asset-file').disabled = active;
+  refreshHistoryControls();
+  refreshAnimationControls();
 }
 
 function startPlaytest() {
-  if (!state.project || state.play) return;
+  if (editingBlocked() || state.saving || !state.project || state.play || state.importBusy) return;
+  if (state.drag) cancelDrag();
+  state.animation.playing = false;
+  cancelAnimationFrame(state.animation.frame);
+  const editorView = { panX: state.panX, panY: state.panY, zoom: state.zoom, selected: state.selected };
   state.play = {
+    editorView,
     ...createPlaytestState(state.project),
     active: true,
     keys: new Set(),
@@ -663,11 +959,13 @@ function startPlaytest() {
 function stopPlaytest() {
   if (!state.play) return;
   cancelAnimationFrame(state.play.frame);
+  const editorView = state.play.editorView;
   state.play = null;
-  state.panX = 0;
-  state.panY = 0;
+  Object.assign(state, editorView);
   updatePlaytestControls(false);
+  refreshObjectList();
   refreshInspector();
+  refreshHistoryControls();
   render();
   message('Playtest stopped. Scene edits are unchanged.');
 }
@@ -701,396 +999,23 @@ function projectPoint(x, y, z, view) {
   return { x: view.cx + (x - z) * unit * 0.72, y: view.cy + (x + z) * unit * 0.34 - y * unit * 0.8 };
 }
 
-function polygon(points, fill, stroke) {
-  context.beginPath();
-  context.moveTo(points[0].x, points[0].y);
-  for (const point of points.slice(1)) context.lineTo(point.x, point.y);
-  context.closePath();
-  context.fillStyle = fill;
-  context.fill();
-  if (stroke) {
-    context.strokeStyle = stroke;
-    context.lineWidth = 1;
-    context.stroke();
-  }
-}
-
-function shade(color, factor) {
-  const value = Number.parseInt(color.slice(1), 16);
-  const r = Math.round(((value >> 16) & 255) * factor);
-  const g = Math.round(((value >> 8) & 255) * factor);
-  const b = Math.round((value & 255) * factor);
-  return `rgb(${r},${g},${b})`;
-}
-
-function drawGrid(view) {
-  context.fillStyle = '#242b2e';
-  context.fillRect(0, 0, view.width, view.height);
-  context.lineWidth = 1;
-  const extent = Math.ceil(Math.max(view.width, view.height) / view.unit) + 2;
-  context.strokeStyle = '#353e42';
-  for (let i = -extent; i <= extent; i++) {
-    context.beginPath();
-    const a = projectPoint(i, 0, -extent, view);
-    const b = projectPoint(i, 0, extent, view);
-    context.moveTo(a.x, a.y);
-    context.lineTo(b.x, b.y);
-    context.stroke();
-    context.beginPath();
-    const c = projectPoint(-extent, 0, i, view);
-    const d = projectPoint(extent, 0, i, view);
-    context.moveTo(c.x, c.y);
-    context.lineTo(d.x, d.y);
-    context.stroke();
-  }
-  const origin = projectPoint(0, 0, 0, view);
-  context.strokeStyle = '#627075';
-  context.beginPath();
-  context.arc(origin.x, origin.y, 3, 0, Math.PI * 2);
-  context.stroke();
-}
-
-function drawBox(object, view, selected) {
-  const [x, y, z] = object.position;
-  const [sx, sy, sz] = object.scale;
-  const multiplier = object.type === 'building' ? 1.35 : 1;
-  const halfX = 0.46 * sx * multiplier;
-  const halfZ = 0.46 * sz * multiplier;
-  const height = (object.type === 'building' ? 2 : 1.05) * sy;
-  const corners = [
-    [-halfX, -halfZ], [halfX, -halfZ], [halfX, halfZ], [-halfX, halfZ],
-  ];
-  const angle = object.rotation[1] * Math.PI / 180;
-  const rotate = ([dx, dz]) => [
-    dx * Math.cos(angle) - dz * Math.sin(angle),
-    dx * Math.sin(angle) + dz * Math.cos(angle),
-  ];
-  const base = corners.map(([dx, dz]) => {
-    const [rx, rz] = rotate([dx, dz]);
-    return projectPoint(x + rx, y, z + rz, view);
-  });
-  const top = corners.map(([dx, dz]) => {
-    const [rx, rz] = rotate([dx, dz]);
-    return projectPoint(x + rx, y + height, z + rz, view);
-  });
-  if (state.view === 'map') {
-    const center = projectPoint(x, y, z, view);
-    const angle = object.rotation[1] * Math.PI / 180;
-    const w = Math.max(7, view.unit * sx * multiplier);
-    const d = Math.max(7, view.unit * sz * multiplier);
-    context.save();
-    context.translate(center.x, center.y);
-    context.rotate(angle);
-    context.fillStyle = object.color;
-    context.fillRect(-w / 2, -d / 2, w, d);
-    if (selected) {
-      context.strokeStyle = '#fff2d6';
-      context.lineWidth = 2;
-      context.strokeRect(-w / 2 - 3, -d / 2 - 3, w + 6, d + 6);
-    }
-    context.restore();
-    return;
-  }
-  polygon([base[1], base[2], top[2], top[1]], shade(object.color, 0.65), selected ? '#fff1d2' : '#121719');
-  polygon([base[2], base[3], top[3], top[2]], shade(object.color, 0.48), selected ? '#fff1d2' : '#121719');
-  polygon(top, shade(object.color, 1.14), selected ? '#fff1d2' : '#121719');
-}
-
-function transformAssetPoint(object, point) {
-  let [x, y, z] = point.map((value, axis) => value * object.scale[axis]);
-  const radians = object.rotation.map(value => value * Math.PI / 180);
-  let nextY = y * Math.cos(radians[0]) - z * Math.sin(radians[0]);
-  let nextZ = y * Math.sin(radians[0]) + z * Math.cos(radians[0]);
-  y = nextY;
-  z = nextZ;
-  let nextX = x * Math.cos(radians[1]) - z * Math.sin(radians[1]);
-  nextZ = x * Math.sin(radians[1]) + z * Math.cos(radians[1]);
-  x = nextX;
-  z = nextZ;
-  nextX = x * Math.cos(radians[2]) - y * Math.sin(radians[2]);
-  nextY = x * Math.sin(radians[2]) + y * Math.cos(radians[2]);
-  return [
-    object.position[0] + nextX,
-    object.position[1] + nextY,
-    object.position[2] + z,
-  ];
-}
-
-function tintedVertexColor(vertices, offsets, tint, brightness) {
-  const tintValue = Number.parseInt(tint.slice(1), 16);
-  const channels = [16, 8, 0].map(shift => (tintValue >> shift) & 255);
-  const rgb = [0, 0, 0];
-  for (const offset of offsets) {
-    for (let channel = 0; channel < 3; channel++) {
-      rgb[channel] += vertices[offset + 6 + channel] * channels[channel] / 255;
-    }
-  }
-  return `rgb(${rgb.map(value => Math.round(Math.max(0, Math.min(255, value / offsets.length * brightness * 255)))).join(',')})`;
-}
-
-function drawMesh(object, view, selected) {
-  const mesh = state.meshes.get(object.id);
-  if (!mesh) return;
-  const vertices = mesh.vertices;
-  const triangles = [];
-  const light = [0.45, 0.82, 0.35];
-  for (let offset = 0; offset < vertices.length; offset += STRIDE * 3) {
-    const world = [0, 1, 2].map(vertex => {
-      const start = offset + vertex * STRIDE;
-      return transformAssetPoint(object, [vertices[start], vertices[start + 1], vertices[start + 2]]);
-    });
-    const normal = [0, 0, 0];
-    for (let vertex = 0; vertex < 3; vertex++) {
-      const start = offset + vertex * STRIDE + 3;
-      for (let axis = 0; axis < 3; axis++) normal[axis] += vertices[start + axis] / 3;
-    }
-    const length = Math.hypot(...normal) || 1;
-    const diffuse = Math.max(0, normal.reduce((sum, value, axis) => sum + value / length * light[axis], 0));
-    const color = tintedVertexColor(vertices, [offset, offset + STRIDE, offset + STRIDE * 2], object.color, 0.42 + diffuse * 0.58);
-    triangles.push({
-      points: world.map(point => projectPoint(...point, view)),
-      depth: world.reduce((sum, point) => sum + point[0] + point[2], 0) / 3,
-      color,
-    });
-  }
-  triangles.sort((a, b) => a.depth - b.depth);
-  for (const triangle of triangles) polygon(triangle.points, triangle.color, selected ? '#fff1d2' : null);
-  if (selected) {
-    const center = projectPoint(object.position[0], object.position[1], object.position[2], view);
-    const sizeX = Math.max(7, mesh.bounds[0] * object.scale[0] * view.unit * 0.5);
-    const sizeZ = Math.max(7, mesh.bounds[2] * object.scale[2] * view.unit * 0.5);
-    context.beginPath();
-    context.ellipse(center.x, center.y, sizeX, state.view === 'map' ? sizeZ : sizeZ * 0.45, 0, 0, Math.PI * 2);
-    context.strokeStyle = '#fff1d2';
-    context.setLineDash([4, 3]);
-    context.stroke();
-    context.setLineDash([]);
-  }
-}
-
-function drawTexturedTriangle(image, source, destination) {
-  const [s0, s1, s2] = source;
-  const [d0, d1, d2] = destination;
-  const sx1 = s1[0] - s0[0], sy1 = s1[1] - s0[1];
-  const sx2 = s2[0] - s0[0], sy2 = s2[1] - s0[1];
-  const determinant = sx1 * sy2 - sx2 * sy1;
-  if (!determinant) return;
-  const dx1 = d1.x - d0.x, dy1 = d1.y - d0.y;
-  const dx2 = d2.x - d0.x, dy2 = d2.y - d0.y;
-  const a = (dx1 * sy2 - dx2 * sy1) / determinant;
-  const c = (dx2 * sx1 - dx1 * sx2) / determinant;
-  const b = (dy1 * sy2 - dy2 * sy1) / determinant;
-  const d = (dy2 * sx1 - dy1 * sx2) / determinant;
-  const e = d0.x - a * s0[0] - c * s0[1];
-  const f = d0.y - b * s0[0] - d * s0[1];
-  context.save();
-  context.beginPath();
-  context.moveTo(d0.x, d0.y);
-  context.lineTo(d1.x, d1.y);
-  context.lineTo(d2.x, d2.y);
-  context.closePath();
-  context.clip();
-  context.transform(a, b, c, d, e, f);
-  context.drawImage(image, 0, 0);
-  context.restore();
-}
-
-function drawImageAsset(object, view, selected) {
-  const halfX = object.scale[0];
-  const halfZ = object.scale[2];
-  const world = [
-    [-halfX, 0, -halfZ],
-    [halfX, 0, -halfZ],
-    [halfX, 0, halfZ],
-    [-halfX, 0, halfZ],
-  ];
-  const points = world.map(point => projectPoint(...transformAssetPoint(object, point), view));
-  const image = state.images.get(object.id);
-  if (image?.complete && image.naturalWidth) {
-    const source = [
-      [0, 0], [image.naturalWidth, 0],
-      [image.naturalWidth, image.naturalHeight], [0, image.naturalHeight],
-    ];
-    drawTexturedTriangle(image, [source[0], source[1], source[3]], [points[0], points[1], points[3]]);
-    drawTexturedTriangle(image, [source[1], source[2], source[3]], [points[1], points[2], points[3]]);
-  } else {
-    polygon(points, object.color);
-  }
-  if (selected) polygon(points, 'rgba(0,0,0,0)', '#fff1d2');
-}
-
-function drawRig(object, view, selected) {
-  const center = projectPoint(...object.position, view);
-  if (state.view === 'map') {
-    context.beginPath();
-    context.arc(center.x, center.y, Math.max(8, view.unit * 0.22), 0, Math.PI * 2);
-    context.fillStyle = object.color;
-    context.fill();
-    context.strokeStyle = selected ? '#fff1d2' : '#181b1e';
-    context.lineWidth = 2;
-    context.stroke();
-    return;
-  }
-  const pose = state.animation.pose;
-  const points = [
-    projectPoint(...transformAssetPoint(object, [pose[0], pose[1], 0]), view),
-    projectPoint(...transformAssetPoint(object, [pose[2], pose[3], 0]), view),
-    projectPoint(...transformAssetPoint(object, [pose[4], pose[5], 0]), view),
-  ];
-  context.beginPath();
-  context.moveTo(points[0].x, points[0].y);
-  context.lineTo(points[1].x, points[1].y);
-  context.lineTo(points[2].x, points[2].y);
-  context.strokeStyle = selected ? '#fff1d2' : object.color;
-  context.lineWidth = Math.max(4, view.unit * 0.16 * object.scale[0]);
-  context.lineCap = 'round';
-  context.lineJoin = 'round';
-  context.stroke();
-  for (const point of points) {
-    context.beginPath();
-    context.arc(point.x, point.y, Math.max(3, view.unit * 0.07), 0, Math.PI * 2);
-    context.fillStyle = '#fff1d2';
-    context.fill();
-  }
-}
-
-function drawObject(object, view) {
-  if (!object.visible || (state.play && object.type === 'player')) return;
-  const selected = object.id === state.selected;
-  if (object.type === 'mesh') {
-    drawMesh(object, view, selected);
-  } else if (object.type === 'image') {
-    drawImageAsset(object, view, selected);
-  } else if (object.type === 'rig') {
-    drawRig(object, view, selected);
-  } else if (object.type === 'player') {
-    const point = projectPoint(...object.position, view);
-    context.strokeStyle = selected ? '#fff1d2' : '#72d4c2';
-    context.fillStyle = object.color;
-    context.lineWidth = 2;
-    context.beginPath();
-    context.moveTo(point.x, point.y + 8);
-    context.lineTo(point.x, point.y - 14);
-    context.lineTo(point.x + 12, point.y - 9);
-    context.lineTo(point.x, point.y - 5);
-    context.stroke();
-    context.fill();
-    if (selected) {
-      context.beginPath();
-      context.arc(point.x, point.y + 2, 13, 0, Math.PI * 2);
-      context.stroke();
-    }
-  } else if (object.type === 'cube' || object.type === 'building') {
-    drawBox(object, view, selected);
-  } else {
-    const center = projectPoint(...object.position, view);
-    const size = Math.max(7, view.unit * object.scale[0] * (state.view === 'map' ? 0.24 : 0.29));
-    if (object.type === 'sphere') {
-      const p = projectPoint(object.position[0], object.position[1] + object.scale[1] * 0.55, object.position[2], view);
-      context.beginPath();
-      context.arc(p.x, p.y, size, 0, Math.PI * 2);
-      context.fillStyle = object.color;
-      context.fill();
-      context.strokeStyle = selected ? '#fff1d2' : '#131719';
-      context.lineWidth = selected ? 2 : 1;
-      context.stroke();
-    } else if (object.type === 'tree') {
-      const crown = projectPoint(object.position[0], object.position[1] + 1.35 * object.scale[1], object.position[2], view);
-      if (state.view === 'map') {
-        context.beginPath();
-        context.arc(center.x, center.y, size, 0, Math.PI * 2);
-        context.fillStyle = object.color;
-        context.fill();
-      } else {
-        context.strokeStyle = '#927153';
-        context.lineWidth = Math.max(3, size * 0.26);
-        context.beginPath();
-        context.moveTo(center.x, center.y);
-        context.lineTo(crown.x, crown.y + size * 0.45);
-        context.stroke();
-        context.beginPath();
-        context.arc(crown.x, crown.y, size, 0, Math.PI * 2);
-        context.fillStyle = object.color;
-        context.fill();
-      }
-      if (selected) {
-        context.beginPath();
-        context.arc(center.x, center.y, size + 4, 0, Math.PI * 2);
-        context.strokeStyle = '#fff1d2';
-        context.stroke();
-      }
-    } else {
-      context.beginPath();
-      context.arc(center.x, center.y, size * 0.72, 0, Math.PI * 2);
-      context.fillStyle = object.color;
-      context.fill();
-      context.strokeStyle = selected ? '#fff1d2' : '#171c20';
-      context.lineWidth = selected ? 2 : 1;
-      context.stroke();
-    }
-  }
-  if (selected && (object.type === 'cube' || object.type === 'building')) {
-    const center = projectPoint(...object.position, view);
-    context.beginPath();
-    context.ellipse(center.x, center.y + (state.view === 'scene' ? 2 : 0), view.unit * 0.7, view.unit * 0.34, 0, 0, Math.PI * 2);
-    context.strokeStyle = '#ffdbab';
-    context.setLineDash([4, 3]);
-    context.stroke();
-    context.setLineDash([]);
-  }
-}
-
-function drawPlaytestPlayer(view) {
-  if (!state.play) return;
-  const [x, , z] = state.play.position;
-  const ground = projectPoint(x, 0, z, view);
-  const body = projectPoint(x, state.play.height + 0.72, z, view);
-  const size = Math.max(6, view.unit * 0.22);
-  context.beginPath();
-  context.ellipse(ground.x, ground.y + 2, size * 1.15, size * 0.48, 0, 0, Math.PI * 2);
-  context.fillStyle = '#09121199';
-  context.fill();
-  context.beginPath();
-  context.ellipse(body.x, body.y, size * 0.67, size, 0, 0, Math.PI * 2);
-  context.fillStyle = '#72d4c2';
-  context.fill();
-  context.lineWidth = 2;
-  context.strokeStyle = '#e8fff5';
-  context.stroke();
-  const direction = state.play.facing;
-  const tip = projectPoint(x + Math.sin(direction) * 0.48, state.play.height + 0.72, z - Math.cos(direction) * 0.48, view);
-  context.beginPath();
-  context.moveTo(body.x, body.y);
-  context.lineTo(tip.x, tip.y);
-  context.strokeStyle = '#102521';
-  context.lineWidth = 2;
-  context.stroke();
-}
-
 function render() {
-  if (!context || !canvas.clientWidth || !canvas.clientHeight) return;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const width = canvas.clientWidth;
-  const height = canvas.clientHeight;
-  if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
-  }
-  context.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const view = viewport();
-  drawGrid(view);
-  if (state.project) {
-    const ordered = [...state.project.objects].sort((a, b) => {
-      const depthA = a.position[0] + a.position[2];
-      const depthB = b.position[0] + b.position[2];
-      return depthA - depthB || a.id - b.id;
+  if (!viewportRenderer || !state.project || !canvas.clientWidth || !canvas.clientHeight) return;
+  try {
+    viewportRenderer.render(state.project, {
+      selected: state.selected, view: state.view, zoom: state.zoom,
+      panX: state.panX, panY: state.panY,
+      width: canvas.clientWidth, height: canvas.clientHeight,
+      play: state.play, rigPose: state.animation.pose, jointIndex: state.jointIndex, showSkeleton: true,
     });
-    for (const object of ordered) drawObject(object, view);
-  }
-  drawPlaytestPlayer(view);
+  } catch (error) { message(`Viewport: ${error.message}`, true); }
 }
 
 function objectAt(screenX, screenY) {
+  if (viewportRenderer) {
+    const id = viewportRenderer.pick(screenX, screenY);
+    return state.project?.objects.find(object => object.id === id) ?? null;
+  }
   const view = viewport();
   let nearest = null;
   let nearestDistance = Infinity;
@@ -1115,123 +1040,158 @@ function worldDelta(dx, dy, view) {
   return [(a + b) / 2, (b - a) / 2];
 }
 
+function cancelDrag() {
+  const drag = state.drag;
+  if (!drag) return;
+  state.drag = null;
+  if (!drag.pan) state.project = currentHistory().current;
+  if (canvas.hasPointerCapture(drag.pointerId)) canvas.releasePointerCapture(drag.pointerId);
+  delete document.querySelector('.canvas-wrap').dataset.dragging;
+  refreshHistoryControls();
+  refreshInspector();
+  render();
+}
+
 canvas.addEventListener('pointerdown', event => {
-  if (!state.project) return;
-  const rect = canvas.getBoundingClientRect();
-  const x = event.clientX - rect.left;
-  const y = event.clientY - rect.top;
-  const hit = objectAt(x, y);
-  if (!hit) {
-    selectObject(null);
-    return;
-  }
-  selectObject(hit.id);
-  if (state.tool === 'select') return;
-  state.drag = {
-    id: hit.id,
-    pointerId: event.pointerId,
-    startX: event.clientX,
-    startY: event.clientY,
-    position: [...hit.position],
-    rotation: [...hit.rotation],
-    scale: [...hit.scale],
-  };
+  if (editingBlocked() || !state.project || state.play || state.drag) return;
+  if (event.button === 1 || event.button === 2 || event.altKey) {
+    event.preventDefault();
+    state.drag = { pointerId: event.pointerId, pan: true, startX: event.clientX, startY: event.clientY, panX: state.panX, panY: state.panY };
+  } else if (event.button === 0) {
+    const rect = canvas.getBoundingClientRect();
+    const hit = objectAt(event.clientX - rect.left, event.clientY - rect.top);
+    selectObject(hit?.id ?? null);
+    if (!hit || state.tool === 'select') return;
+    state.drag = {
+      id: hit.id, pointerId: event.pointerId, tool: state.tool,
+      startX: event.clientX, startY: event.clientY,
+      position: [...hit.position], rotation: [...hit.rotation], scale: [...hit.scale],
+    };
+    // A preview is detached from the saved library and history until pointerup.
+    state.project = structuredClone(state.project);
+  } else return;
+  canvas.focus();
   canvas.setPointerCapture(event.pointerId);
   document.querySelector('.canvas-wrap').dataset.dragging = 'true';
+  refreshHistoryControls();
 });
+canvas.addEventListener('contextmenu', event => event.preventDefault());
 
 canvas.addEventListener('pointermove', event => {
   const drag = state.drag;
-  if (!drag || drag.pointerId !== event.pointerId) return;
-  const object = state.project.objects.find(item => item.id === drag.id);
-  if (!object) return;
+  if (!drag || drag.pointerId !== event.pointerId || state.play) return;
   const dx = event.clientX - drag.startX;
   const dy = event.clientY - drag.startY;
-  if (state.tool === 'move') {
-    const [worldX, worldZ] = worldDelta(dx, dy, viewport());
-    object.position = [
-      Math.max(-10000, Math.min(10000, drag.position[0] + worldX)),
-      drag.position[1],
-      Math.max(-10000, Math.min(10000, drag.position[2] + worldZ)),
-    ];
-  } else if (state.tool === 'rotate') {
-    object.rotation = [...drag.rotation];
-    object.rotation[1] = Math.max(-10000, Math.min(10000, drag.rotation[1] + dx));
-  } else if (state.tool === 'scale') {
-    const factor = Math.min(1000, Math.max(0.01, Math.exp(-dy / 100)));
-    object.scale = drag.scale.map(value => Math.min(1000, Math.max(0.01, value * factor)));
+  if (drag.pan) {
+    state.panX = drag.panX + dx;
+    state.panY = drag.panY + dy;
+    render();
+    return;
   }
-  setDirty();
+  if (Math.hypot(dx, dy) < 2 && !drag.moved) return;
+  drag.moved = true;
+  const object = activeObject();
+  if (!object) return;
+  const snap = state.snap || event.shiftKey;
+  const step = Number(byId('snap-step').value);
+  const quantize = (value, amount) => snap ? Math.round(value / amount) * amount : value;
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  const axis = { x: 0, y: 1, z: 2 }[state.axis];
+  if (drag.tool === 'move') {
+    const [worldX, worldZ] = worldDelta(dx, dy, viewport());
+    const delta = [worldX, -dy / (viewport().unit * 0.83 * 0.8), worldZ];
+    object.position = drag.position.map((value, i) => {
+      const movable = axis === undefined ? i !== 1 : i === axis;
+      return movable ? clamp(quantize(value + delta[i], step), -10000, 10000) : value;
+    });
+  } else if (drag.tool === 'rotate') {
+    const index = axis ?? 1;
+    object.rotation = [...drag.rotation];
+    object.rotation[index] = clamp(quantize(drag.rotation[index] + dx, 15), -10000, 10000);
+  } else if (drag.tool === 'scale') {
+    const factor = Math.exp(clamp(-dy / 100, -10, 10));
+    object.scale = drag.scale.map((value, i) => axis === undefined || i === axis
+      ? clamp(quantize(value * factor, 0.1), 0.01, 1000) : value);
+  }
   refreshInspector();
   render();
 });
 
 function endDrag(event) {
-  if (state.drag?.pointerId !== event.pointerId) return;
+  const drag = state.drag;
+  if (!drag || drag.pointerId !== event.pointerId) return;
   state.drag = null;
+  if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
   delete document.querySelector('.canvas-wrap').dataset.dragging;
-  message('Scene object updated.');
+  if (drag.pan) return refreshHistoryControls();
+  if (!drag.moved) return cancelPreview();
+  commitEdit({ move: 'Move object', rotate: 'Rotate object', scale: 'Scale object' }[drag.tool], state.project);
+}
+function cancelPreview() {
+  state.project = currentHistory().current;
+  refreshHistoryControls();
+  refreshInspector();
+  render();
 }
 canvas.addEventListener('pointerup', endDrag);
-canvas.addEventListener('pointercancel', endDrag);
+canvas.addEventListener('pointercancel', cancelDrag);
+canvas.addEventListener('lostpointercapture', cancelDrag);
 canvas.addEventListener('wheel', event => {
+  if (state.play || state.drag) return;
   event.preventDefault();
-  state.zoom = Math.max(0.45, Math.min(2.5, state.zoom * (event.deltaY < 0 ? 1.08 : 0.92)));
+  state.zoom = Math.max(0.05, Math.min(8, state.zoom * (event.deltaY < 0 ? 1.08 : 0.92)));
   render();
 }, { passive: false });
 
 byId('object-name').addEventListener('change', event => {
-  const object = activeObject();
   const name = event.target.value.trim();
-  if (!object || !name || name.length > 64) {
-    refreshInspector();
-    message('Object names must be 1–64 characters.', true);
-    return;
-  }
-  object.name = name;
-  setDirty();
-  refreshObjectList();
-  message('Object renamed.');
+  editSelected('Rename object', object => { object.name = name; });
 });
 for (const input of document.querySelectorAll('[data-vector]')) {
   input.addEventListener('change', () => {
-    const object = activeObject();
-    if (!object || !input.value.trim() || !input.checkValidity()) {
+    if (!input.value.trim() || !input.checkValidity()) {
       refreshInspector();
       message('Enter a valid transform value.', true);
       return;
     }
-    const vector = input.dataset.vector;
-    const axis = Number(input.dataset.axis);
-    const value = Number(input.value);
-    if (!Number.isFinite(value) || Math.abs(value) > 10000 ||
-        (vector === 'scale' && (value < 0.01 || value > 1000))) {
-      refreshInspector();
-      message('Transform is outside the supported range.', true);
-      return;
-    }
-    object[vector][axis] = value;
-    setDirty();
-    render();
-    message('Transform updated.');
+    editSelected(`Set ${input.dataset.vector} ${['X', 'Y', 'Z'][Number(input.dataset.axis)]}`, object => {
+      object[input.dataset.vector][Number(input.dataset.axis)] = Number(input.value);
+    });
   });
 }
-byId('object-color').addEventListener('input', event => {
-  const object = activeObject();
-  if (!object) return;
-  object.color = event.target.value;
-  setDirty();
-  byId('inspect-glyph').style.setProperty('--glyph', object.color);
-  refreshObjectList();
-  render();
+byId('object-color').addEventListener('change', event => {
+  editSelected('Change color', object => { object.color = event.target.value; });
 });
 byId('object-visible').addEventListener('change', event => {
-  const object = activeObject();
-  if (!object) return;
-  object.visible = event.target.checked;
-  setDirty();
-  updateObjectListState();
+  editSelected('Change visibility', object => { object.visible = event.target.checked; });
 });
+byId('undo').addEventListener('click', () => restoreHistory('undo'));
+byId('redo').addEventListener('click', () => restoreHistory('redo'));
+byId('duplicate-object').addEventListener('click', duplicateSelected);
+byId('object-search').addEventListener('input', refreshObjectList);
+byId('snap-toggle').addEventListener('click', () => {
+  state.snap = !state.snap;
+  byId('snap-toggle').setAttribute('aria-pressed', String(state.snap));
+});
+byId('transform-axis').addEventListener('change', event => { state.axis = event.target.value; });
+byId('rename-project').addEventListener('click', () => {
+  const name = window.prompt('Project name', state.project?.name);
+  if (name !== null) commitEdit('Rename project', { ...state.project, name });
+});
+byId('shortcuts-toggle').addEventListener('click', () => byId('shortcuts-dialog').showModal());
+byId('close-shortcuts').addEventListener('click', () => byId('shortcuts-dialog').close());
+byId('focus-selected').addEventListener('click', focusSelected);
+function focusSelected() {
+  const object = activeObject();
+  if (!object || state.play || state.drag) return;
+  state.panX = 0;
+  state.panY = 0;
+  const view = viewport();
+  const point = projectPoint(...object.position, view);
+  state.panX = view.cx - point.x;
+  state.panY = view.cy - point.y;
+  render();
+}
 byId('delete-object').addEventListener('click', removeSelected);
 byId('add-object').addEventListener('click', () => createSceneObject('cube'));
 byId('save-project').addEventListener('click', saveProject);
@@ -1239,8 +1199,44 @@ byId('export-project').addEventListener('click', exportProject);
 byId('delete-project').addEventListener('click', deleteProject);
 byId('import-project').addEventListener('click', () => byId('project-file').click());
 byId('project-file').addEventListener('change', event => importProject(event.target.files[0]));
+byId('sample-model').addEventListener('click', async () => {
+  if (state.play || state.importBusy) return;
+  byId('sample-model').disabled = true;
+  try {
+    const response = await fetch(new URL('./assets/studio/skinned-banner.glb', import.meta.url));
+    if (!response.ok) throw new Error(`Sample could not load (HTTP ${response.status}).`);
+    await importAsset(new File([await response.arrayBuffer()], 'skinned-banner.glb', { type: 'model/gltf-binary' }));
+    focusSelected();
+  } catch (error) { message(error.message, true); }
+  finally { byId('sample-model').disabled = Boolean(state.play); }
+});
 byId('asset-import').addEventListener('click', () => byId('asset-file').click());
 byId('asset-file').addEventListener('change', event => importAsset(event.target.files[0]));
+byId('animation-clip').addEventListener('change', event => {
+  stopAnimation();
+  state.clipIndex = Number(event.target.value);
+  state.animation.time = 0;
+  sampleAnimation();
+});
+byId('animation-loop').addEventListener('change', sampleAnimation);
+byId('rig-joint').addEventListener('change', event => { state.jointIndex = Number(event.target.value); refreshRigInspector(); });
+for (const input of document.querySelectorAll('[data-joint-vector]')) {
+  input.addEventListener('change', () => {
+    const record = selectedModelRig();
+    if (!record || !input.checkValidity() || !input.value.trim()) return refreshRigInspector();
+    const node = record.nodes[state.jointIndex];
+    const override = { node: state.jointIndex, translation: Array.from(node.translation), rotation: Array.from(node.rotation), scale: Array.from(node.scale) };
+    const vector = input.dataset.jointVector, axis = Number(input.dataset.axis), value = Number(input.value);
+    if (vector === 'rotation') { const angles = eulerFromQuaternion(override.rotation); angles[axis] = value; override.rotation = quaternionFromEuler(angles); }
+    else override[vector][axis] = value;
+    stopAnimation(); state.animation.blend = 0;
+    editSelected('Edit joint rest pose', object => { object.rigOverrides = [...(object.rigOverrides ?? []).filter(item => item.node !== override.node), override]; });
+  });
+}
+byId('rig-reset').addEventListener('click', () => {
+  stopAnimation(); state.animation.blend = 0;
+  editSelected('Reset joint rest pose', object => { object.rigOverrides = (object.rigOverrides ?? []).filter(item => item.node !== state.jointIndex); });
+});
 byId('animation-play').addEventListener('click', toggleAnimationPreview);
 byId('animation-time').addEventListener('input', event => {
   state.animation.time = Number(event.target.value);
@@ -1261,12 +1257,12 @@ byId('new-project-form').addEventListener('submit', event => {
 });
 byId('cancel-new-project').addEventListener('click', () => byId('new-project-dialog').close());
 byId('project-switch').addEventListener('change', event => {
+  if (editingBlocked() || state.saving || state.play) return refreshProjectControls();
   const project = state.projects.find(item => item.id === event.target.value);
   if (project) {
     setProject(project);
-    state.dirty = false;
-    byId('save-indicator').textContent = 'Project loaded';
-    byId('save-indicator').dataset.dirty = 'false';
+    refreshHistoryControls();
+    if (state.dirty) checkpointRecovery();
     message(`Opened “${project.name}”.`);
   }
 });
@@ -1327,62 +1323,157 @@ byId('asset-search').addEventListener('input', event => {
   }
 });
 window.addEventListener('keydown', event => {
-  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement ||
-      byId('new-project-dialog').open) return;
+  if (document.querySelector('dialog[open]')) return;
+  const key = event.key.toLowerCase();
+  const modifier = event.ctrlKey || event.metaKey;
+  if (editingBlocked()) {
+    if (modifier && ['s', 'z', 'y', 'd'].includes(key)) event.preventDefault();
+    return;
+  }
+  const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target.isContentEditable;
   if (state.play) {
-    const key = event.key === ' ' ? 'space' : event.key.toLowerCase();
-    if (key === 'escape') {
+    const playKey = key === ' ' ? 'space' : key;
+    if (playKey === 'escape') {
       event.preventDefault();
       stopPlaytest();
-    } else {
-      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'space'].includes(key)) {
-        event.preventDefault();
-        if (key === 'space' && !event.repeat) state.play.jumpRequested = true;
-        state.play.keys.add(key);
-      }
+    } else if (!typing && ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'space'].includes(playKey)) {
+      event.preventDefault();
+      if (playKey === 'space' && !event.repeat) state.play.jumpRequested = true;
+      state.play.keys.add(playKey);
     }
     return;
   }
-  const shortcuts = { q: 'select', w: 'move', e: 'rotate', r: 'scale' };
-  const tool = shortcuts[event.key.toLowerCase()];
-  if (tool) setTool(tool);
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+  if (modifier && key === 's') {
     event.preventDefault();
+    if (typing) event.target.blur();
     saveProject();
+    return;
   }
-  if (event.key === 'Delete' || event.key === 'Backspace') removeSelected();
+  if (typing) return;
+  if (key === 'escape') { cancelDrag(); selectObject(null); return; }
+  if (modifier) {
+    if (key === 'z' || key === 'y') {
+      event.preventDefault();
+      restoreHistory(key === 'y' || event.shiftKey ? 'redo' : 'undo');
+    } else if (key === 'd') { event.preventDefault(); duplicateSelected(); }
+    return;
+  }
+  const tool = { q: 'select', w: 'move', e: 'rotate', r: 'scale' }[key];
+  if (tool) setTool(tool);
+  if (['x', 'y', 'z'].includes(key)) {
+    state.axis = state.axis === key ? 'free' : key;
+    byId('transform-axis').value = state.axis;
+  }
+  if (key === 'f') focusSelected();
+  if (key === 'delete' || key === 'backspace') { event.preventDefault(); removeSelected(); }
 });
 window.addEventListener('keyup', event => {
   if (!state.play) return;
   const key = event.key === ' ' ? 'space' : event.key.toLowerCase();
   state.play.keys.delete(key);
 });
-window.addEventListener('blur', () => state.play?.keys.clear());
+window.addEventListener('blur', () => { state.play?.keys.clear(); cancelDrag(); });
+window.addEventListener('beforeunload', event => {
+  if (state.dirty) { event.preventDefault(); event.returnValue = ''; }
+});
+window.addEventListener('pagehide', checkpointRecovery);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { state.play?.keys.clear(); cancelDrag(); checkpointRecovery(); }
+});
 new ResizeObserver(render).observe(canvas);
 
-function boot() {
+function dismissRecovery() {
+  state.recovery = null;
+  state.recoveryPending = false;
+  byId('recovery-banner').hidden = true;
+  refreshWorkspaceAvailability();
+}
+byId('recovery-restore').addEventListener('click', async () => {
+  if (!state.ready || state.transitionBusy || !state.recovery) return;
+  state.transitionBusy = true;
+  refreshWorkspaceAvailability();
+  try {
+    const store = validateProjectStore(state.recovery.store);
+    if (!store.projects.length) {
+      const project = createProject('Untitled Game');
+      store.projects = [project];
+      store.activeId = project.id;
+    }
+    for (const project of store.projects) await decodeProjectImages(project);
+    const histories = new Map(store.projects.map(project =>
+      [project.id, createHistory(project, { saved: false })]));
+    state.projects = store.projects;
+    state.histories = histories;
+    setProject(store.projects.find(project => project.id === store.activeId) ?? store.projects[0], { saved: false });
+    dismissRecovery();
+    setDirty();
+    message('Recovered your draft. Save to keep this version.');
+  } catch (error) { message(`Could not recover the draft: ${error.message}`, true); }
+  finally {
+    state.transitionBusy = false;
+    refreshWorkspaceAvailability();
+  }
+});
+byId('recovery-discard').addEventListener('click', async () => {
+  if (!state.ready || state.transitionBusy) return;
+  state.transitionBusy = true;
+  refreshWorkspaceAvailability();
+  try {
+    await (await storage()).clearRecovery();
+    dismissRecovery();
+    message('Recovery draft discarded. The saved project is unchanged.');
+    if (state.dirty) setDirty();
+  } catch (error) { message(`Could not discard draft: ${error.message}`, true); }
+  finally {
+    state.transitionBusy = false;
+    refreshWorkspaceAvailability();
+  }
+});
+
+async function boot() {
+  refreshWorkspaceAvailability();
+  message('Loading projects…');
+  try {
+    viewportRenderer = new StudioViewport(canvas, { onInvalidate: render, onError: error => message(`Viewport: ${error.message ?? error}`, true) });
+  } catch (error) { message(`3D viewport unavailable: ${error.message}`, true); }
   createAssetShelf();
   let library = null;
   try {
-    library = readProjectLibrary();
+    library = await readProjectLibrary();
   } catch (error) {
-    message(`${error.message} A blank scene is open; export it before saving over the library.`, true);
+    message(`${error.message} The saved copy is preserved; export your work if saving is unavailable.`, true);
   }
   if (library?.projects.length) {
     state.projects = library.projects;
     setProject(state.projects.find(project => project.id === library.activeId) ?? state.projects[0]);
-    state.dirty = false;
-    byId('save-indicator').textContent = 'Project loaded';
-    byId('save-indicator').dataset.dirty = 'false';
   } else {
     const project = createProject('Untitled Game');
     state.projects = [project];
-    setProject(project);
-    byId('save-indicator').textContent = 'Unsaved project';
-    byId('save-indicator').dataset.dirty = 'true';
+    setProject(project, { saved: false });
+  }
+  try {
+    state.recovery = await (await storage()).readRecovery();
+    if (state.recovery) {
+      state.recoveryPending = true;
+      byId('recovery-banner').hidden = false;
+      byId('recovery-message').textContent = `Unsaved draft from ${new Date(state.recovery.savedAt).toLocaleString()}. Restore it or keep your saved version.`;
+    }
+  } catch (error) {
+    if (storageOpened) {
+      state.recoveryPending = true;
+      byId('recovery-banner').hidden = false;
+      byId('recovery-restore').disabled = true;
+      byId('recovery-message').textContent = `Recovery draft could not be read: ${error.message}`;
+    } else {
+      message(`Project storage is unavailable. You can edit and export your work. ${error.message}`, true);
+    }
   }
   setView('scene');
   setTool('select');
+  state.ready = true;
+  if (byId('status-message').textContent === 'Loading projects…') message('Ready · WebGL scene editor');
+  refreshHistoryControls();
+  refreshWorkspaceAvailability();
 }
 
-boot();
+boot().catch(error => message(`Studio could not start: ${error.message}`, true));

@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Plitz Studio workflow acceptance</title>
+<link rel="icon" href="data:,">
+<style>body{margin:0;background:#15191d;color:#eee;font:14px monospace}iframe{display:block;width:1440px;height:900px;border:0}pre{white-space:pre-wrap;margin:16px}</style>
+<pre id="result">Run node scripts/check-studio-workflow.mjs. The runner uses a fresh browser profile and an isolated local origin.</pre>
+<script type="module">
+import { createProject, makeObject } from '../../site/studio-model.js';
+import { createBrowserProjectStorage } from '../../site/studio-project-db.js';
+const result = document.querySelector('#result');
+const checks = [];
+const savedKey = 'plitz.studio.projects.v1';
+const recoveryKey = 'plitz.studio.recovery.v1';
+let frame;
+const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+function check(value, message) { if (!value) throw new Error(message); }
+async function until(predicate, message, timeout = 5000) {
+  const start = performance.now();
+  while (!predicate()) {
+    if (performance.now() - start > timeout) throw new Error(message);
+    await wait(30);
+  }
+}
+const doc = () => frame.contentDocument;
+const win = () => frame.contentWindow;
+const el = id => doc().getElementById(id);
+const rows = () => [...doc().querySelectorAll('.object-row')];
+function click(id) {
+  const node = el(id);
+  check(node && !node.disabled, `Control unavailable: ${id}`);
+  node.click();
+}
+function change(node, value) {
+  node.value = String(value);
+  node.dispatchEvent(new (win().Event)('change', { bubbles: true }));
+}
+function name(value) { change(el('object-name'), value); }
+function select(text) {
+  const row = rows().find(node => node.textContent.includes(text));
+  check(row, `Object missing: ${text}`);
+  row.click();
+}
+function position() {
+  return [...doc().querySelectorAll('[data-vector="position"]')].map(node => Number(node.value));
+}
+function setPosition(values) {
+  values.forEach((value, axis) => change(doc().querySelector(`[data-vector="position"][data-axis="${axis}"]`), value));
+}
+const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+async function load() {
+  if (frame) frame.remove();
+  frame = document.createElement('iframe');
+  frame.title = 'Studio acceptance fixture';
+  const loaded = new Promise(resolve => frame.addEventListener('load', resolve, { once: true }));
+  frame.src = '../../site/studio.html';
+  document.body.prepend(frame);
+  await loaded;
+  await until(() => rows().length >= 3, 'Studio did not initialize its scene hierarchy');
+  await until(() => !el('project-switch').disabled || !el('recovery-banner').hidden, 'Studio did not finish loading project storage');
+  await wait(60);
+}
+async function input(actions) {
+  const response = await fetch('/input', { method: 'POST', body: JSON.stringify(actions) });
+  if (!response.ok) throw new Error(await response.text());
+}
+function center() {
+  const outer = frame.getBoundingClientRect();
+  const canvas = el('scene-canvas').getBoundingClientRect();
+  return { x: outer.left + canvas.left + canvas.width / 2, y: outer.top + canvas.top + canvas.height / 2 };
+}
+const mouse = (type, x, y, buttons) => ({ method: 'Input.dispatchMouseEvent', params: { type, x, y, button: 'left', buttons, clickCount: 1 } });
+async function drag(dx, dy, release = true) {
+  const point = center();
+  const actions = [mouse('mouseMoved', point.x, point.y, 0), mouse('mousePressed', point.x, point.y, 1)];
+  for (let i = 1; i <= 5; i++) actions.push(mouse('mouseMoved', point.x + dx * i / 5, point.y + dy * i / 5, 1));
+  if (release) actions.push(mouse('mouseReleased', point.x + dx, point.y + dy, 0));
+  await input(actions);
+}
+async function upload(id, filename, contents, type) {
+  const transfer = new (win().DataTransfer)();
+  transfer.items.add(new (win().File)([contents], filename, { type }));
+  el(id).files = transfer.files;
+  el(id).dispatchEvent(new (win().Event)('change', { bubbles: true }));
+}
+async function run() {
+  // This fixture is served only by the runner on a fresh, ephemeral origin.
+  localStorage.removeItem(savedKey);
+  localStorage.removeItem(recoveryKey);
+  const legacy = createProject('Legacy checkpoint');
+  legacy.id = 'qa-legacy';
+  localStorage.setItem(savedKey, JSON.stringify({ version: 1, activeId: legacy.id, projects: [legacy] }));
+  await load();
+  check(el('project-switch').value === legacy.id, 'Legacy localStorage project was not migrated');
+  checks.push('legacy project migration');
+  rows()[0].click();
+  check(!el('inspector-form').hidden && el('asset-detail-bounds').textContent.includes('m'), 'Inspector failed on selection');
+  click('add-object');
+  check(rows().length === 4, 'Add object failed');
+  name('Workflow cube');
+  setPosition([2, 0, 2]);
+  check(equal(position(), [2, 0, 2]), 'Inspector position did not apply');
+  click('undo');
+  check(position()[2] !== 2, 'Undo did not restore the previous property value');
+  click('redo');
+  check(equal(position(), [2, 0, 2]), 'Redo did not restore the edited property value');
+  checks.push('select/add/edit/undo/redo');
+
+  click('map-view');
+  click('focus-selected');
+  doc().querySelector('.tool[data-tool="move"]').click();
+  const beforeDrag = position();
+  await drag(60, 30);
+  check(!equal(position(), beforeDrag), 'Native pointer drag did not move the selected object');
+  const moved = position();
+  click('undo');
+  check(equal(position(), beforeDrag), 'One undo did not reverse the complete drag');
+  click('redo');
+  check(equal(position(), moved), 'Redo did not restore the complete drag');
+  click('focus-selected');
+  const beforeCancel = position();
+  const undoTitle = el('undo').title;
+  const point = center();
+  await input([
+    { method: 'Emulation.setTouchEmulationEnabled', params: { enabled: true } },
+    { method: 'Input.dispatchTouchEvent', params: { type: 'touchStart', touchPoints: [{ x: point.x, y: point.y, id: 1 }] } },
+    { method: 'Input.dispatchTouchEvent', params: { type: 'touchMove', touchPoints: [{ x: point.x + 45, y: point.y + 20, id: 1 }] } },
+  ]);
+  check(!equal(position(), beforeCancel), 'Touch drag did not begin');
+  await input([
+    { method: 'Input.dispatchTouchEvent', params: { type: 'touchCancel', touchPoints: [] } },
+    { method: 'Emulation.setTouchEmulationEnabled', params: { enabled: false } },
+  ]);
+  check(equal(position(), beforeCancel), 'Cancelled pointer drag changed the project');
+  check(el('undo').title === undoTitle, 'Cancelled drag added an undo entry');
+  checks.push('native mouse drag grouped into one undo; native touch cancel rolls back');
+
+  click('save-project');
+  await until(() => el('save-indicator').dataset.dirty === 'false', 'Manual save did not finish');
+  const originalId = el('project-switch').value;
+  name('Edited after save');
+  click('new-project');
+  el('new-project-name').value = 'Second project';
+  click('create-project');
+  await until(() => !el('new-project-dialog').open, 'New project dialog did not close');
+  change(el('project-switch'), originalId);
+  select('Edited after save');
+  check(el('object-name').value === 'Edited after save', 'Switching projects lost edits made after save');
+  check(el('save-indicator').dataset.dirty === 'true', 'Switching projects falsely marked unsaved edits clean');
+  click('save-project');
+  await until(() => el('save-indicator').dataset.dirty === 'false', 'Switched project save did not finish');
+  checks.push('save/edit/project switch preserves edits and dirty state');
+
+  const beforePlay = position();
+  click('focus-selected');
+  click('playtest-button');
+  check(el('playtest-button').getAttribute('aria-pressed') === 'true', 'Playtest did not start');
+  check(el('undo').disabled && el('add-object').disabled, 'Playtest left authoring controls enabled');
+  const playCount = rows().length;
+  await drag(40, 20);
+  click('playtest-button');
+  select('Edited after save');
+  check(equal(position(), beforePlay) && rows().length === playCount, 'Playtest pointer input mutated scene objects');
+  checks.push('playtest isolates scene authoring');
+
+  const projectCount = el('project-switch').options.length;
+  await upload('project-file', 'invalid.plitz.json', '{"version":1,"objects":"invalid"}', 'application/json');
+  await until(() => el('status-message').textContent.includes('Could not import'), 'Invalid import did not report its error');
+  check(rows().length === playCount && el('project-switch').options.length === projectCount, 'Rejected import modified the project library');
+  select('Edited after save');
+  checks.push('invalid project import leaves current scene intact');
+
+  const modelResponse = await fetch('/site/assets/studio/skinned-banner.glb');
+  check(modelResponse.ok, 'Bundled glTF sample is missing');
+  await upload('asset-file', 'skinned-banner.glb', await modelResponse.arrayBuffer(), 'model/gltf-binary');
+  await until(() => rows().some(node => node.textContent.includes('skinned-banner')), 'Skinned GLB was not imported');
+  select('skinned-banner');
+  await until(() => el('rig-joint').options.length === 3 && !el('animation-play').disabled, 'Imported rig and clip did not initialize');
+  check(el('animation-clip').options.length === 1 && el('animation-clip').options[0].textContent.includes('Banner sway'), 'Imported clip list is incorrect');
+  click('scene-view');
+  click('focus-selected');
+  for (let axis = 0; axis < 3; axis++) {
+    const field = doc().querySelector(`[data-vector="scale"][data-axis="${axis}"]`);
+    change(field, 2);
+    check(Number(field.value) === 2, `Ordinary scale value rejected on axis ${axis}`);
+  }
+  el('animation-details').open = true;
+  await wait(60);
+  check(doc().documentElement.scrollHeight <= win().innerHeight + 1, 'Expanded rig inspector pushed the desktop editor outside its viewport');
+  check(el('scene-canvas').getBoundingClientRect().height > 200, 'Expanded rig inspector collapsed the viewport');
+  await until(() => !el('animation-play').disabled, 'Rig failed after transform edit');
+  await wait(100);
+  function samplePixels(time) {
+    el('animation-time').value = String(time);
+    el('animation-time').dispatchEvent(new (win().Event)('input', { bubbles: true }));
+    const canvas = el('scene-canvas');
+    const gl = canvas.getContext('webgl');
+    check(gl, 'Studio is not rendering through WebGL');
+    const pixels = new Uint8Array(canvas.width * canvas.height * 4);
+    gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    check(gl.getError() === gl.NO_ERROR, 'WebGL reported an error while drawing the imported skin');
+    return pixels;
+  }
+  const cyan = (pixels, index) => pixels[index + 2] > 40 && pixels[index + 1] > pixels[index] * 1.4 && pixels[index + 2] > pixels[index] * 1.5;
+  const atBind = samplePixels(0), atMiddle = samplePixels(1);
+  let texturePixels = 0, deformedPixels = 0;
+  for (let i = 0; i < atBind.length; i += 4) {
+    if (cyan(atBind, i)) texturePixels++;
+    if ((cyan(atBind, i) || cyan(atMiddle, i)) && Math.abs(atBind[i + 1] - atMiddle[i + 1]) + Math.abs(atBind[i + 2] - atMiddle[i + 2]) > 20) deformedPixels++;
+  }
+  check(texturePixels > 50, `Textured GLB did not produce visible teal texels (${texturePixels})`);
+  check(deformedPixels > 30, `Scrubbing the imported clip did not deform its textured skin (${deformedPixels})`);
+  click('animation-play');
+  await until(() => Number(el('animation-time').value) > 1.05, 'Imported clip playback did not advance');
+  click('animation-play');
+  change(el('rig-joint'), 2);
+  const jointRotation = () => doc().querySelector('[data-joint-vector="rotation"][data-axis="2"]');
+  const originalJointAngle = Number(jointRotation().value);
+  change(jointRotation(), 25);
+  await until(() => Math.abs(Number(jointRotation().value) - 25) < 0.01, 'Joint rest pose edit did not apply');
+  click('undo');
+  await until(() => Math.abs(Number(jointRotation().value) - originalJointAngle) < 0.01, 'Joint edit undo did not restore rest pose');
+  click('redo');
+  await until(() => Math.abs(Number(jointRotation().value) - 25) < 0.01, 'Joint edit redo did not apply');
+  click('save-project');
+  await until(() => el('save-indicator').dataset.dirty === 'false', 'Skinned model project did not save');
+  await load();
+  select('skinned-banner');
+  await until(() => el('rig-joint').options.length === 3 && !el('animation-play').disabled, 'Saved model rig did not reopen');
+  change(el('rig-joint'), 2);
+  check(Math.abs(Number(jointRotation().value) - 25) < 0.01, 'Saved joint rest pose was lost on reload');
+  click('rig-reset');
+  await until(() => Math.abs(Number(jointRotation().value) - originalJointAngle) < 0.01, 'Reset joint did not restore the imported rest pose');
+  click('undo');
+  await until(() => Math.abs(Number(jointRotation().value) - 25) < 0.01, 'Undo reset did not retain the edited rest pose');
+  checks.push(`textured GLB skin/clip rendering (${texturePixels} teal pixels, ${deformedPixels} deformed pixels); joint editing/undo/redo/reset/save/reopen`);
+  select('Edited after save');
+  name('Recover this cube');
+  await until(() => el('save-indicator').textContent.includes('Draft'), 'Recovery checkpoint was not written');
+  await load();
+  check(!el('recovery-banner').hidden, 'Reload did not offer recovery');
+  check(rows().some(node => node.textContent.includes('Edited after save')), 'Autosave overwrote the manual save');
+  click('recovery-restore');
+  await until(() => rows().some(node => node.textContent.includes('Recover this cube')), 'Recovery did not restore the draft');
+  select('Recover this cube');
+  check(el('save-indicator').dataset.dirty === 'true', 'Restored draft was marked saved');
+  click('save-project');
+  await until(() => el('save-indicator').dataset.dirty === 'false', 'Recovered project could not be saved');
+  name('Discard this edit');
+  await until(() => el('save-indicator').textContent.includes('Draft'), 'Second recovery checkpoint was not written');
+  await load();
+  check(!el('recovery-banner').hidden, 'Second reload did not offer recovery');
+  click('recovery-discard');
+  await until(() => el('recovery-banner').hidden, 'Discard did not dismiss the recovery banner');
+  select('Recover this cube');
+  check(!rows().some(node => node.textContent.includes('Discard this edit')), 'Discard restored the unwanted edit');
+  await load();
+  check(el('recovery-banner').hidden, 'Discard did not remove the draft');
+  checks.push('reload/restore/manual save/discard recovery');
+
+  const second = document.createElement('iframe');
+  const secondLoaded = new Promise(resolve => second.addEventListener('load', resolve, { once: true }));
+  second.src = '../../site/studio.html';
+  document.body.append(second);
+  await secondLoaded;
+  await until(() => second.contentDocument.querySelectorAll('.object-row').length === rows().length, 'Second tab did not load');
+  select('Recover this cube');
+  name('Primary tab saved');
+  click('save-project');
+  await until(() => el('save-indicator').dataset.dirty === 'false', 'Primary tab save did not finish');
+  const secondDoc = second.contentDocument;
+  [...secondDoc.querySelectorAll('.object-row')].find(node => node.textContent.includes('Recover this cube')).click();
+  const secondName = secondDoc.getElementById('object-name');
+  secondName.value = 'Stale tab edit';
+  secondName.dispatchEvent(new second.contentWindow.Event('change', { bubbles: true }));
+  secondDoc.getElementById('save-project').click();
+  await until(() => secondDoc.getElementById('status-message').textContent.includes('another tab'), 'Stale tab save was not rejected');
+  second.remove();
+  await load();
+  select('Primary tab saved');
+  check(!rows().some(node => node.textContent.includes('Stale tab edit')), 'Stale tab overwrote the newer save');
+  checks.push('stale tab cannot overwrite a newer manual save');
+
+  const objectCount = rows().length;
+  const projectCountAfter = el('project-switch').options.length;
+  frame.remove();
+  const firstStore = await createBrowserProjectStorage();
+  const secondStore = await createBrowserProjectStorage();
+  check(firstStore.kind === 'indexeddb', 'Browser did not use IndexedDB');
+  const [firstSaved, secondSaved] = await Promise.all([firstStore.readSaved(), secondStore.readSaved()]);
+  await Promise.all([firstStore.readRecovery(), secondStore.readRecovery()]);
+  firstSaved.projects[0].name = 'Concurrent writer A';
+  secondSaved.projects[0].name = 'Concurrent writer B';
+  const writes = await Promise.allSettled([firstStore.save(firstSaved), secondStore.save(secondSaved)]);
+  check(writes.filter(value => value.status === 'fulfilled').length === 1, 'Concurrent writers both committed or both failed');
+  check(writes.some(value => value.status === 'rejected' && value.reason.message.includes('another tab')), 'Concurrent write rejection did not identify the conflict');
+  firstStore.close();
+  secondStore.close();
+  checks.push('IndexedDB compare-and-write is atomic across concurrent adapters');
+
+  const large = createProject('Large asset checkpoint');
+  const texture = document.createElement('canvas');
+  texture.width = texture.height = 128;
+  const context = texture.getContext('2d');
+  const pixels = context.createImageData(128, 128);
+  let seed = 12345;
+  for (let i = 0; i < pixels.data.length; i++) {
+    seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+    pixels.data[i] = i % 4 === 3 ? 255 : seed & 255;
+  }
+  context.putImageData(pixels, 0, 0);
+  const asset = { kind: 'image', mime: 'image/png', data: texture.toDataURL('image/png').split(',')[1] };
+  for (let i = 0; i < 90; i++) large.objects.push(makeObject(i + 4, 'image', `Texture ${i}`, [0, 0, 0], asset));
+  large.nextObjectId = 94;
+  const largeLibrary = { version: 1, activeId: large.id, projects: [large] };
+  const largeBytes = new TextEncoder().encode(JSON.stringify(largeLibrary)).byteLength;
+  check(largeBytes > 5 * 1024 * 1024, 'Large persistence fixture did not exceed localStorage quota scale');
+  const writer = await createBrowserProjectStorage();
+  await writer.readSaved(); await writer.readRecovery();
+  await writer.save(largeLibrary); writer.close();
+  const reopened = await createBrowserProjectStorage();
+  const restored = await reopened.readSaved();
+  check(restored.projects[0].objects.length === 93 && restored.projects[0].objects.at(-1).asset.data === asset.data, 'Large imported-asset library did not round-trip');
+  reopened.close();
+  check(JSON.parse(localStorage.getItem(savedKey)).projects[0].name === 'Legacy checkpoint', 'Migration destroyed the legacy backup');
+  checks.push('asset library larger than 5 MiB saves and reopens; legacy backup survives');
+  const rawDatabase = await new Promise((resolve, reject) => {
+    const request = indexedDB.open('plitz-studio-projects-v1', 1);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  await new Promise((resolve, reject) => {
+    const transaction = rawDatabase.transaction('records', 'readwrite');
+    transaction.objectStore('records').put(null, 'saved');
+    transaction.oncomplete = resolve;
+    transaction.onabort = () => reject(transaction.error);
+  });
+  const corrupt = await createBrowserProjectStorage();
+  const corruptRead = await Promise.allSettled([corrupt.readSaved()]);
+  check(corruptRead[0].status === 'rejected', 'Stored null was mistaken for a missing saved checkpoint');
+  await corrupt.readRecovery();
+  const corruptWrite = await Promise.allSettled([corrupt.save(largeLibrary)]);
+  check(corruptWrite[0].status === 'rejected', 'Save overwrote unreadable saved data');
+  const retained = await new Promise((resolve, reject) => {
+    const request = rawDatabase.transaction('records').objectStore('records').get('saved');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  check(retained === null, 'Corrupt saved data was not preserved');
+  corrupt.close(); rawDatabase.close();
+  checks.push('corrupt IndexedDB checkpoint is preserved and cannot be silently overwritten');
+  return { status: 'passed', checks, objects: objectCount, projects: projectCountAfter, largeLibraryBytes: largeBytes };
+}
+async function finish(value) {
+  result.textContent = JSON.stringify(value, null, 2);
+  await fetch('/result', { method: 'POST', body: JSON.stringify(value) });
+}
+if (location.search === '?ci') run().then(finish, error => finish({ status: 'failed', checks, error: String(error.stack || error) }));
+</script>
+</html>

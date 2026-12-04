@@ -30,7 +30,7 @@ const worldFS = `
 uniform sampler2D uImage, uShadow;
 uniform vec4 uTint;
 uniform vec3 uSun, uEye, uAmbient, uDiffuse, uSpecularColor, uUnlitShadow;
-uniform float uUsesImage, uCutoff, uShadowTexel, uReceives, uUnlit, uSpecular, uShininess;
+uniform float uUsesImage, uCutoff, uShadowTexel, uReceives, uUnlit, uSpecular, uShininess, uOpaque, uMask, uDoubleSided;
 varying vec3 vWorld, vNormal, vColor;
 varying vec2 vUV;
 varying vec4 vShadow;
@@ -53,8 +53,11 @@ float visibility(vec3 n) {
 void main() {
     vec4 base = uTint * vec4(vColor, 1.0);
     if (uUsesImage > 0.5) base *= texture2D(uImage, vUV);
-    if (base.a <= uCutoff) discard;
+    if (uOpaque > 0.5) base.a = 1.0;
+    if (uMask > 0.5 ? base.a < uCutoff : base.a <= uCutoff) discard;
+    if (uMask > 0.5) base.a = 1.0;
     vec3 n = normalize(vNormal);
+    if (uDoubleSided > 0.5 && !gl_FrontFacing) n = -n;
     float lit = visibility(n);
     float diffuse = max(dot(n, uSun), 0.0);
     vec3 light = uAmbient + uDiffuse * diffuse * lit;
@@ -78,11 +81,12 @@ void main() {
 const depthFS = `
 varying vec2 vUV;
 uniform sampler2D uImage;
-uniform float uUsesImage, uCutoff, uOpacity;
+uniform float uUsesImage, uCutoff, uOpacity, uOpaque, uMask;
 void main() {
     float alpha = uOpacity;
     if (uUsesImage > 0.5) alpha *= texture2D(uImage, vUV).a;
-    if (alpha <= uCutoff) discard;
+    if (uOpaque > 0.5) alpha = 1.0;
+    if (uMask > 0.5 ? alpha < uCutoff : alpha <= uCutoff) discard;
     // Two color channels retain depth on WebGL 1 without a depth-texture extension.
     float scaled = gl_FragCoord.z * 255.0;
     gl_FragColor = vec4(floor(scaled)/255.0, fract(scaled), 0.0, 1.0);
@@ -173,7 +177,7 @@ function normalMatrix(m,out) {
 
 // Callers using an existing GL context own loss/restore and rebuild this pass on
 // restore. CPU mesh and texture handles may be submitted again to the new pass.
-export function createMaterialPass(gl, {shadowSize = 1024} = {}) {
+export function createMaterialPass(gl, {shadowSize = 1024, allowShadowFallback = false} = {}) {
     if (!Number.isSafeInteger(shadowSize) || shadowSize < 1) {
         throw new RangeError('Shadow size must be a positive integer.');
     }
@@ -217,7 +221,12 @@ export function createMaterialPass(gl, {shadowSize = 1024} = {}) {
     try {
         depth = linkProgram(gl, preamble+depthVS, preamble+depthFS);
         gl.activeTexture(gl.TEXTURE0);
-        target = shadowTarget(gl, shadowSize);
+        try {
+            target = shadowTarget(gl, shadowSize);
+        } catch (error) {
+            if (!allowShadowFallback) throw error;
+            target = {framebuffer:null, image:null, depth:null, size:0};
+        }
         whiteTexture = gl.createTexture();
         if (!whiteTexture) throw new Error('Could not allocate the default material texture.');
         gl.bindTexture(gl.TEXTURE_2D,whiteTexture);
@@ -239,8 +248,45 @@ export function createMaterialPass(gl, {shadowSize = 1024} = {}) {
             gl.bindTexture(gl.TEXTURE_2D,image);
             gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
             gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
-            gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,handle.source);
+            const sampler = handle.sampler;
+            let source = handle.uploadSource || handle.source;
+            let width = source.naturalWidth || source.width;
+            let height = source.naturalHeight || source.height;
+            const maximum = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+            if (!(width > 0 && height > 0) || width > maximum || height > maximum) {
+                throw new RangeError('Image exceeds the device texture limit.');
+            }
+            const powerOfTwo = value => value > 0 && (value & (value - 1)) === 0;
+            const needsRepeat = sampler && ((sampler.wrapS ?? gl.REPEAT) !== gl.CLAMP_TO_EDGE ||
+                (sampler.wrapT ?? gl.REPEAT) !== gl.CLAMP_TO_EDGE);
+            const needsMips = sampler && ![gl.NEAREST, gl.LINEAR].includes(sampler.minFilter ?? gl.LINEAR);
+            if (sampler && (!powerOfTwo(width) || !powerOfTwo(height)) && (needsRepeat || needsMips)) {
+                // WebGL 1 requires power-of-two storage for repeat and mipmaps.
+                // Resampling retains the image's full normalized UV domain.
+                width = 2 ** Math.ceil(Math.log2(width));
+                height = 2 ** Math.ceil(Math.log2(height));
+                if (width > maximum || height > maximum) throw new RangeError('Texture sampler exceeds the device limit.');
+                const surface = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(width, height) : document.createElement('canvas');
+                surface.width = width; surface.height = height;
+                const context = surface.getContext('2d');
+                if (!context) throw new Error('Could not prepare the texture sampler.');
+                context.drawImage(source, 0, 0, width, height);
+                handle.uploadSource = source = surface;
+            }
+            gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
             textureSettings(gl,gl.LINEAR);
+            if (sampler) {
+                const mipmaps = powerOfTwo(width) && powerOfTwo(height);
+                const min = sampler.minFilter ?? gl.LINEAR;
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, sampler.magFilter ?? gl.LINEAR);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER,
+                    mipmaps || min === gl.NEAREST || min === gl.LINEAR ? min : gl.LINEAR);
+                if (mipmaps) {
+                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, sampler.wrapS ?? gl.REPEAT);
+                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, sampler.wrapT ?? gl.REPEAT);
+                    if (min !== gl.NEAREST && min !== gl.LINEAR) gl.generateMipmap(gl.TEXTURE_2D);
+                }
+            }
             images.set(handle,image);
             return image;
         } catch (error) {
@@ -251,7 +297,7 @@ export function createMaterialPass(gl, {shadowSize = 1024} = {}) {
 
     function uploadMesh(mesh) {
         const cached = uploaded.get(mesh);
-        if (cached) return cached;
+        if (cached && cached.version === (mesh.version ?? 0)) return cached;
         let {vertices, indices} = mesh;
         const wide = indices instanceof Uint32Array;
         // WebGL 1 devices without the uint extension draw the same triangles
@@ -263,6 +309,12 @@ export function createMaterialPass(gl, {shadowSize = 1024} = {}) {
                 vertices.set(mesh.vertices.subarray(start,start+stride),i*stride);
             }
             indices = null;
+        }
+        if (cached) {
+            gl.bindBuffer(gl.ARRAY_BUFFER, cached.buffer);
+            gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.DYNAMIC_DRAW);
+            cached.version = mesh.version ?? 0;
+            return cached;
         }
         const buffer = gl.createBuffer();
         if (!buffer) throw new Error('Could not allocate a material vertex buffer.');
@@ -276,7 +328,7 @@ export function createMaterialPass(gl, {shadowSize = 1024} = {}) {
                 gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,indexBuffer);
                 gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indices,gl.STATIC_DRAW);
             }
-            const buffers = {buffer,indexBuffer,indexType:wide ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT};
+            const buffers = {buffer,indexBuffer,indexType:wide ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,version:mesh.version ?? 0};
             uploaded.set(mesh,buffers);
             return buffers;
         } catch (error) {
@@ -308,6 +360,16 @@ export function createMaterialPass(gl, {shadowSize = 1024} = {}) {
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D,uploadTexture(texture));
         gl.uniform1f(program.uUsesImage,texture ? 1 : 0);
+        gl.uniform1f(program.uOpaque,item.opaque ? 1 : 0);
+        gl.uniform1f(program.uMask,item.mask ? 1 : 0);
+        if (item.doubleSided === false) {
+            gl.enable(gl.CULL_FACE);
+            gl.cullFace(gl.BACK);
+            const determinant = model[0]*(model[5]*model[10]-model[6]*model[9])
+                - model[4]*(model[1]*model[10]-model[2]*model[9])
+                + model[8]*(model[1]*model[6]-model[2]*model[5]);
+            gl.frontFace(determinant < 0 ? gl.CW : gl.CCW);
+        } else gl.disable(gl.CULL_FACE);
         const cutoff = typeof item.cutout === 'number' ? item.cutout : (item.cutout ? 0.10 : 0.001);
         gl.uniform1f(program.uCutoff,isShadow ? (item.shadowCutoff ?? Math.max(cutoff,0.32)) : cutoff);
         if (isShadow) {
@@ -316,7 +378,8 @@ export function createMaterialPass(gl, {shadowSize = 1024} = {}) {
             gl.uniformMatrix3fv(program.uNormal,false,normalMatrix(model,normal));
             gl.uniform4fv(program.uTint,color);
             gl.uniform1f(program.uUnlit,item.unlit ? 1 : 0);
-            gl.uniform1f(program.uReceives,item.receiveShadow === false ? 0 : 1);
+            gl.uniform1f(program.uDoubleSided,item.doubleSided === true ? 1 : 0);
+            gl.uniform1f(program.uReceives,!target.size || item.receiveShadow === false ? 0 : 1);
             gl.uniform1f(program.uSpecular,item.specular ?? 0);
             gl.uniform1f(program.uShininess,Math.max(1,item.shininess ?? 32));
         }
@@ -356,6 +419,7 @@ export function createMaterialPass(gl, {shadowSize = 1024} = {}) {
         gl.bindTexture(gl.TEXTURE_2D,whiteTexture);
         gl.bindFramebuffer(gl.FRAMEBUFFER,target.framebuffer);
         try {
+            if (target.size) {
             gl.viewport(0,0,target.size,target.size);
             gl.clearColor(1,1,1,1);
             gl.clearDepth(1);
@@ -366,6 +430,7 @@ export function createMaterialPass(gl, {shadowSize = 1024} = {}) {
             gl.uniform1i(depth.uImage,0);
             for (const item of items) {
                 if (item.castShadow !== false && !item.background) draw(item,depth,true);
+            }
             }
         } finally {
             setArrays(depth,false);
@@ -390,25 +455,27 @@ export function createMaterialPass(gl, {shadowSize = 1024} = {}) {
             gl.uniform3fv(world.uDiffuse,lighting.diffuse || defaultDiffuse);
             gl.uniform3fv(world.uSpecularColor,lighting.specular || defaultSpecular);
             gl.uniform3fv(world.uUnlitShadow,lighting.unlitShadow || defaultUnlitShadow);
-            gl.uniform1f(world.uShadowTexel,1/target.size);
+            gl.uniform1f(world.uShadowTexel,1/(target.size || 1));
             gl.uniform1i(world.uImage,0);
             gl.uniform1i(world.uShadow,1);
             gl.activeTexture(gl.TEXTURE1);
-            gl.bindTexture(gl.TEXTURE_2D,target.image);
+            gl.bindTexture(gl.TEXTURE_2D,target.image || whiteTexture);
             gl.activeTexture(gl.TEXTURE0);
             gl.disable(gl.DEPTH_TEST);
             gl.depthMask(false);
             for (const item of items) if (item.background) draw(item,world,false);
             gl.enable(gl.DEPTH_TEST);
             gl.depthMask(true);
-            for (const item of items) if (!item.background && !item.blend && !item.cutout) draw(item,world,false);
+            for (const item of items) if (!item.background && !item.overlay && !item.blend && !item.cutout) draw(item,world,false);
             gl.enable(gl.BLEND);
             gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
-            for (const item of items) if (!item.background && !item.blend && item.cutout) draw(item,world,false);
+            for (const item of items) if (!item.background && !item.overlay && !item.blend && item.cutout) draw(item,world,false);
             // Callers submit translucent items back to front. They test opaque
             // depth without writing it so overlapping transparent objects blend.
             gl.depthMask(false);
-            for (const item of items) if (!item.background && item.blend) draw(item,world,false);
+            for (const item of items) if (!item.background && !item.overlay && item.blend) draw(item,world,false);
+            gl.disable(gl.DEPTH_TEST);
+            for (const item of items) if (item.overlay) draw(item,world,false);
         } finally {
             gl.depthMask(true);
             gl.enable(gl.DEPTH_TEST);
@@ -423,7 +490,7 @@ export function createMaterialPass(gl, {shadowSize = 1024} = {}) {
 // Canvas-owned adapter. Mesh attributes and image sources remain in CPU
 // handles; after context restoration resources are recreated on first use.
 export class MaterialRenderer {
-    constructor(canvas, {shadowSize = 1024} = {}) {
+    constructor(canvas, {shadowSize = 1024, allowShadowFallback = false} = {}) {
         this.canvas = canvas;
         const gl = canvas.getContext('webgl',{alpha:false, antialias:true, depth:true, stencil:false,
             preserveDrawingBuffer:false, powerPreference:'high-performance'});
@@ -431,7 +498,7 @@ export class MaterialRenderer {
         this.gl = gl;
         this.disposed = false;
         this.lost = false;
-        this.backend = createMaterialPass(gl,{shadowSize});
+        this.backend = createMaterialPass(gl,{shadowSize,allowShadowFallback});
         this.onLost = event => {
             event.preventDefault();
             this.lost = true;
@@ -440,7 +507,7 @@ export class MaterialRenderer {
         this.onRestored = () => {
             if (this.disposed) return;
             try {
-                this.backend = createMaterialPass(gl,{shadowSize});
+                this.backend = createMaterialPass(gl,{shadowSize,allowShadowFallback});
                 this.lost = false;
             } catch (error) {
                 this.lost = true;
@@ -458,6 +525,7 @@ export class MaterialRenderer {
     updateTexture(handle,source) {
         this.release(handle);
         handle.source = source;
+        delete handle.uploadSource;
     }
     release(handle) { this.backend?.release(handle); }
     render(scene) {
