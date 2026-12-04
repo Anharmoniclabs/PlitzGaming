@@ -37,7 +37,7 @@ impl Handling {
         })
     }
     pub fn preset(id: u32) -> Option<Self> {
-        for row in include_str!("../../../assets/vehicles/handling.csv")
+        for row in include_str!("../../../../assets/vehicles/handling.csv")
             .lines()
             .filter(|s| !s.starts_with('#') && !s.trim().is_empty())
         {

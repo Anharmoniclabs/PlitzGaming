@@ -8,7 +8,7 @@
 <pre id="result">Running</pre>
 <script type="module">
 import {createEngine} from '../../site/engine.js';
-import {createRenderer} from '../../site/renderer.js';
+import {createRenderer} from '../../site/games/slipstream/renderer.js';
 
 function check(value, message){if(!value)throw Error(message);}
 
@@ -52,6 +52,19 @@ async function run(){
     check(painted.every((v,i)=>v===again[i]),'Texture bindings or depth drifted across identical race frames');
     const cleared=frame({...approach,pads:[]});
     check(bare.every((v,i)=>v===cleared[i]),'Replacing course pads left geometry or texture state behind');
+    // Exercise the real drawing buffer. CSS keeps the preview at 480 by 270.
+    renderer.setQuality('uhd');
+    renderer.render(race, 1);
+    const uhd = [gl.drawingBufferWidth, gl.drawingBufferHeight];
+    check(uhd[0] === 3840 && uhd[1] === 2160, 'UHD did not allocate a full 4K framebuffer');
+    const sample = new Uint8Array(4);
+    gl.readPixels(1920, 1080, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, sample);
+    check(sample.slice(0,3).some(v => v > 0) && gl.getError() === gl.NO_ERROR, 'UHD frame was empty');
+    renderer.setQuality('auto');
+    const baseWidth = renderer.resize()[0];
+    for (let i = 0; i < 24; i++) renderer.recordFrame(65);
+    check(renderer.resize()[0] < baseWidth, 'Slow frames did not reduce the actual buffer');
+    renderer.setQuality('auto');
     const loss=gl.getExtension('WEBGL_lose_context');
     check(loss,'Missing context loss test extension');
     const lost=new Promise(resolve=>canvas.addEventListener('webglcontextlost',resolve,{once:true}));
@@ -65,7 +78,7 @@ async function run(){
     frame(approach);
     check(renderer.backend==='webgl' && renderer.diagnostics.materials.triangles===padStats.triangles,
       'Restored race did not rebuild its pad material');
-    return {status:'passed', markerShadowTriangles:marker.shadowTriangles, padChangedPixels:changed,
+    return {status:'passed', uhd, markerShadowTriangles:marker.shadowTriangles, padChangedPixels:changed,
       tealPixels:teal, restoredTriangles:renderer.diagnostics.materials.triangles};
   }finally{
     renderer.dispose();
