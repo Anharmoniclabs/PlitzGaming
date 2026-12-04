@@ -14,6 +14,40 @@ The editor includes object search, per-axis transforms, snapping, duplication, f
 
 See [the Studio workflow and supported formats](docs/studio.md) and [the 3D animation engine](docs/3d-animation.md). This is an evolving editor: skin weights are imported, joint creation/weight painting and IK are not included, and its walk-around playtest is not a game packaging pipeline. The older static PM01 cooker remains available independently.
 
+### Local image-to-3D prototype
+
+Select an imported image in Studio to remove its background or create an extruded,
+textured silhouette mesh. Processing runs in the browser with no hosted inference.
+The segmentation network is a tiny task-specific MLP (11 inputs, 12 ReLU hidden
+units, 157 trainable parameters); the surrounding JavaScript orchestrator resizes
+the image, runs per-pixel foreground inference, applies the cutout, and builds a
+GLB mesh. The orchestrator is deterministic code, not a conversational model.
+
+The checked-in weights are trained specifically for this prototype on generated
+shape/background pairs. Recreate the 320-pair train/validation/test set and model
+locally with Node.js 22 or newer:
+
+```sh
+node scripts/train-background-segmenter.mjs
+```
+
+The generated dataset is written to the ignored `target/background-removal-data/`;
+the deterministic model weights and five held-out demonstrations are exported to
+`site/assets/background-segmenter.json` and `examples/image-to-3d/`. The synthetic
+test split reports 100% balanced pixel accuracy and foreground IoU on sampled
+synthetic pixels. Those numbers do **not** measure real-photo performance: this
+prototype may fail on real photos, gradients, shadows, hair, or low-contrast
+subjects. Use clear, high-contrast images and inspect the cutout before relying on
+the resulting mesh.
+
+| Demo | Input | Ground-truth mask | Model cutout | Mesh |
+| --- | --- | --- | --- | --- |
+| 1 | <img src="examples/image-to-3d/01-input.png" width="72" alt="Example 1 synthetic input"> | <img src="examples/image-to-3d/01-ground-truth-mask.png" width="72" alt="Example 1 ground-truth mask"> | <img src="examples/image-to-3d/01-predicted-cutout.png" width="72" alt="Example 1 model cutout"> | [GLB](examples/image-to-3d/01-extruded.glb) |
+| 2 | <img src="examples/image-to-3d/02-input.png" width="72" alt="Example 2 synthetic input"> | <img src="examples/image-to-3d/02-ground-truth-mask.png" width="72" alt="Example 2 ground-truth mask"> | <img src="examples/image-to-3d/02-predicted-cutout.png" width="72" alt="Example 2 model cutout"> | [GLB](examples/image-to-3d/02-extruded.glb) |
+| 3 | <img src="examples/image-to-3d/03-input.png" width="72" alt="Example 3 synthetic input"> | <img src="examples/image-to-3d/03-ground-truth-mask.png" width="72" alt="Example 3 ground-truth mask"> | <img src="examples/image-to-3d/03-predicted-cutout.png" width="72" alt="Example 3 model cutout"> | [GLB](examples/image-to-3d/03-extruded.glb) |
+| 4 | <img src="examples/image-to-3d/04-input.png" width="72" alt="Example 4 synthetic input"> | <img src="examples/image-to-3d/04-ground-truth-mask.png" width="72" alt="Example 4 ground-truth mask"> | <img src="examples/image-to-3d/04-predicted-cutout.png" width="72" alt="Example 4 model cutout"> | [GLB](examples/image-to-3d/04-extruded.glb) |
+| 5 | <img src="examples/image-to-3d/05-input.png" width="72" alt="Example 5 synthetic input"> | <img src="examples/image-to-3d/05-ground-truth-mask.png" width="72" alt="Example 5 ground-truth mask"> | <img src="examples/image-to-3d/05-predicted-cutout.png" width="72" alt="Example 5 model cutout"> | [GLB](examples/image-to-3d/05-extruded.glb) |
+
 ## Use an engine system independently
 
 A browser game can import the [WebGL material renderer](docs/material-renderer.md) directly. It accepts a camera, light, meshes and textures without loading the racing simulation. The material renderer also works as a pass inside an existing WebGL renderer.

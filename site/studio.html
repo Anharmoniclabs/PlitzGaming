@@ -124,6 +124,15 @@
             <div><dt>Collision</dt><dd id="asset-detail-collision"></dd></div>
           </dl>
         </details>
+        <details id="image-tools-details" hidden>
+          <summary>Image to 3D · prototype</summary>
+          <div class="animation-controls">
+            <p>Runs locally with a small model trained on synthetic shapes. Best with a clear, high-contrast background; real photos may need cleanup.</p>
+            <label class="range-field"><span>Foreground threshold <output id="background-threshold-label">50%</output></span><input id="background-threshold" type="range" min="0.1" max="0.9" step="0.01" value="0.5"></label>
+            <button id="remove-image-background" class="button" type="button">Remove background</button>
+            <button id="image-to-mesh" class="button primary" type="button">Create extruded 3D mesh</button>
+          </div>
+        </details>
         <details id="rig-details" open hidden>
           <summary>3D skeleton</summary>
           <div class="animation-controls"><label class="range-field">Joint<select id="rig-joint"></select></label><span class="type-field">Parent <span id="rig-parent"></span></span><p id="rig-note"></p></div>

@@ -170,6 +170,26 @@ async function run() {
   select('Edited after save');
   checks.push('invalid project import leaves current scene intact');
 
+  const imageResponse = await fetch('/site/examples/image-to-3d/01-input.png');
+  check(imageResponse.ok, 'Synthetic image-to-3D example is missing');
+  await upload('asset-file', 'synthetic-example.png', await imageResponse.arrayBuffer(), 'image/png');
+  await until(() => rows().some(node => node.textContent.includes('synthetic-example')), 'Synthetic image was not imported');
+  select('synthetic-example');
+  check(!el('image-tools-details').hidden, 'Image-to-3D tools were not shown for an image');
+  click('remove-image-background');
+  await until(() => el('status-message').textContent.includes('Remove image background'), 'Background removal did not finish');
+  click('undo');
+  await until(() => el('status-message').textContent.includes('Undid remove image background'), 'Background removal was not undoable');
+  click('image-to-mesh');
+  await until(() => rows().some(node => node.textContent.includes('synthetic-example 3D')), 'Image silhouette did not become a 3D model');
+  select('synthetic-example 3D');
+  check(el('object-type').textContent === 'glTF model', 'Generated silhouette was not imported as a glTF model');
+  await wait(100);
+  check(!el('status-message').textContent.includes('Viewport:'), 'Generated textured mesh failed to render');
+  click('undo');
+  await until(() => !rows().some(node => node.textContent.includes('synthetic-example 3D')), 'Generated mesh did not undo');
+  checks.push('local synthetic background removal, undo, textured silhouette extrusion, and mesh undo');
+
   const modelResponse = await fetch('/site/assets/studio/skinned-banner.glb');
   check(modelResponse.ok, 'Bundled glTF sample is missing');
   await upload('asset-file', 'skinned-banner.glb', await modelResponse.arrayBuffer(), 'model/gltf-binary');
