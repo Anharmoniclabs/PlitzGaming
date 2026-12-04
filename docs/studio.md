@@ -1,8 +1,10 @@
 # Plitz Studio workflow
 
-Serve `site` with `python3 -m http.server 8080 --directory site`, then open
-`http://localhost:8080/studio.html`. Studio uses the engine's WebGL material renderer;
-its scene view is an isometric 3D camera and Map is an overhead camera.
+Run `./scripts/launch-studio.sh` from the repository root, then open
+`http://localhost:41731/studio.html`. Slipstream has its own launcher,
+`./scripts/launch-slipstream.sh`, and runs independently at `http://localhost:41732/`.
+Studio uses the engine's WebGL material renderer; its scene view is an isometric
+3D camera and Map is an overhead camera.
 
 ## Build and edit a scene
 

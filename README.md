@@ -10,6 +10,15 @@ PlitzGaming is a modular Rust game engine with native and WebAssembly hosts. Sli
 
 Open [Plitz Studio](site/studio.html) to build scenes in the WebGL viewport. Import self-contained textured **glTF/GLB** directly, including skinned meshes and animation clips, or load the included three-joint banner with **Load rig sample**. Select a model to play, scrub, loop, and blend its clips through the general Rust/WASM 3D sampler. The skeleton inspector edits imported joint rest transforms and saves those edits with the project.
 
+Slipstream and Studio are separate entry points: the arcade game does not embed a Studio tab. Launch either page independently from the repository root:
+
+```sh
+./scripts/launch-slipstream.sh
+./scripts/launch-studio.sh
+```
+
+The launchers serve the same static assets on different ports; Studio opens directly at `/studio.html`, while Slipstream opens at `/`. The Plitz Engine is the underlying Rust/WebAssembly runtime, not another page inside the arcade game.
+
 The editor includes object search, per-axis transforms, snapping, duplication, focus/pan/zoom, and undo/redo. Projects and recovery drafts use IndexedDB, with migration of existing localStorage saves. A failed import preserves the current scene; another tab cannot overwrite an observed newer checkpoint. Export `.plitz.json` files for portable backups.
 
 See [the Studio workflow and supported formats](docs/studio.md) and [the 3D animation engine](docs/3d-animation.md). This is an evolving editor: skin weights are imported, joint creation/weight painting and IK are not included, and its walk-around playtest is not a game packaging pipeline. The older static PM01 cooker remains available independently.
