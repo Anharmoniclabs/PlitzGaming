@@ -1,8 +1,13 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
-import { edgeColor, FEATURE_COUNT, probability, writeFeatures } from '../site/background-segmenter.js';
-import { buildExtrudedGlb, processImageToCutout } from '../site/image-to-3d-orchestrator.js';
+import {
+  averageForegroundColor, DEPTH_FEATURE_COUNT, edgeColor, FEATURE_COUNT,
+  predictDepth, probability, writeDepthFeatures, writeFeatures,
+} from '../site/background-segmenter.js';
+import {
+  applyMeshSilhouette, buildImageMeshGlb, createMeshSilhouette, processImageToCutout,
+} from '../site/image-to-3d-orchestrator.js';
 import { parseGltf } from '../site/graphics/gltf.js';
 
 const hiddenSize = 12;
@@ -90,28 +95,46 @@ function contains(shape, x, y) {
   return pointInPolygon(x, y, shape.points);
 }
 
+function surfaceDepth(shape, x, y) {
+  const dx = x - shape.centerX;
+  const dy = y - shape.centerY;
+  let localX = dx;
+  let localY = dy;
+  if (shape.type === 1) {
+    const cosine = Math.cos(shape.angle);
+    const sine = Math.sin(shape.angle);
+    localX = dx * cosine + dy * sine;
+    localY = -dx * sine + dy * cosine;
+  }
+  const radius = (localX / shape.radiusX) ** 2 + (localY / shape.radiusY) ** 2;
+  return Math.max(0.08, Math.min(1, Math.sqrt(Math.max(0, 1 - radius))));
+}
+
 function generateSample(random, size) {
   const base = Array.from({ length: 3 }, () => Math.round(randomBetween(random, 48, 208)));
   const slopes = Array.from({ length: 3 }, () => randomBetween(random, -38, 38));
   const verticalSlopes = Array.from({ length: 3 }, () => randomBetween(random, -38, 38));
   const rgba = new Uint8Array(size * size * 4);
   const mask = new Uint8Array(size * size);
+  const depths = new Float32Array(size * size);
   const shape = makeShape(random, size, base);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const pixel = y * size + x;
     const foreground = contains(shape, x + 0.5, y + 0.5);
+    const depth = foreground ? surfaceDepth(shape, x + 0.5, y + 0.5) : 0;
+    depths[pixel] = depth;
     const texture = randomBetween(random, -7, 7);
     for (let channel = 0; channel < 3; channel++) {
       const background = base[channel] + slopes[channel] * (x / size - 0.5) +
         verticalSlopes[channel] * (y / size - 0.5) + texture;
       rgba[pixel * 4 + channel] = clampByte(foreground
-        ? shape.color[channel] + texture * 0.45
+        ? shape.color[channel] * (0.48 + depth * 0.52) + texture * 0.45
         : background);
     }
     rgba[pixel * 4 + 3] = 255;
     if (foreground) mask[pixel] = 255;
   }
-  return { rgba, mask };
+  return { rgba, mask, depths };
 }
 
 const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
@@ -200,6 +223,26 @@ function makeTrainingExamples(samples, random) {
   return examples;
 }
 
+function makeDepthExamples(samples, random) {
+  const examples = [];
+  for (const sample of samples) {
+    const edge = edgeColor(sample.rgba, sample.size, sample.size);
+    const objectColor = averageForegroundColor(sample.rgba, sample.mask);
+    const foreground = [];
+    for (let index = 0; index < sample.mask.length; index++) {
+      if (sample.mask[index]) foreground.push(index);
+    }
+    for (let count = 0; count < samplesPerClass * 2; count++) {
+      const index = foreground[Math.floor(random() * foreground.length)];
+      const features = new Float32Array(DEPTH_FEATURE_COUNT);
+      writeDepthFeatures(sample.rgba, sample.size, sample.size, index % sample.size,
+        Math.floor(index / sample.size), edge, objectColor, features);
+      examples.push({ features, label: sample.depths[index] });
+    }
+  }
+  return examples;
+}
+
 function train(model, examples, rate, random) {
   const hidden = new Float32Array(hiddenSize);
   const hiddenDelta = new Float32Array(hiddenSize);
@@ -222,8 +265,40 @@ function train(model, examples, rate, random) {
       model.biasOutput -= rate * outputDelta;
       for (let unit = 0; unit < hiddenSize; unit++) {
         const delta = hiddenDelta[unit];
-        const offset = unit * FEATURE_COUNT;
-        for (let input = 0; input < FEATURE_COUNT; input++) {
+        const offset = unit * model.inputSize;
+        for (let input = 0; input < model.inputSize; input++) {
+          model.weightsInputHidden[offset + input] -= rate * delta * features[input];
+        }
+        model.biasHidden[unit] -= rate * delta;
+      }
+    }
+  }
+}
+
+function trainDepth(model, examples, rate, random) {
+  const hidden = new Float32Array(hiddenSize);
+  const hiddenDelta = new Float32Array(hiddenSize);
+  const order = Array.from({ length: examples.length }, (_, index) => index);
+  for (let epoch = 0; epoch < epochs; epoch++) {
+    for (let i = order.length - 1; i > 0; i--) {
+      const other = Math.floor(random() * (i + 1));
+      [order[i], order[other]] = [order[other], order[i]];
+    }
+    for (const index of order) {
+      const { features, label } = examples[index];
+      const prediction = probability(features, model, hidden);
+      const outputDelta = (prediction - label) * prediction * (1 - prediction);
+      for (let unit = 0; unit < hiddenSize; unit++) {
+        hiddenDelta[unit] = hidden[unit] > 0
+          ? outputDelta * model.weightsHiddenOutput[unit]
+          : 0;
+        model.weightsHiddenOutput[unit] -= rate * outputDelta * hidden[unit];
+      }
+      model.biasOutput -= rate * outputDelta;
+      for (let unit = 0; unit < hiddenSize; unit++) {
+        const delta = hiddenDelta[unit];
+        const offset = unit * model.inputSize;
+        for (let input = 0; input < model.inputSize; input++) {
           model.weightsInputHidden[offset + input] -= rate * delta * features[input];
         }
         model.biasHidden[unit] -= rate * delta;
@@ -248,6 +323,32 @@ function evaluate(model, examples) {
     balancedPixelAccuracy: Number((correct / examples.length).toFixed(4)),
     foregroundIoU: Number((truePositive / Math.max(1, truePositive + falsePositive + falseNegative)).toFixed(4)),
     pixels: examples.length,
+  };
+}
+
+function evaluateDepth(model, examples) {
+  let absoluteError = 0;
+  let squaredError = 0;
+  for (const { features, label } of examples) {
+    const error = probability(features, model) - label;
+    absoluteError += Math.abs(error);
+    squaredError += error * error;
+  }
+  return {
+    meanAbsoluteError: Number((absoluteError / examples.length).toFixed(4)),
+    rootMeanSquaredError: Number(Math.sqrt(squaredError / examples.length).toFixed(4)),
+    pixels: examples.length,
+  };
+}
+
+function createDepthModel(random) {
+  return {
+    inputSize: DEPTH_FEATURE_COUNT,
+    hiddenSize,
+    weightsInputHidden: Array.from({ length: hiddenSize * DEPTH_FEATURE_COUNT }, () => randomBetween(random, -0.18, 0.18)),
+    biasHidden: Array(hiddenSize).fill(0),
+    weightsHiddenOutput: Array.from({ length: hiddenSize }, () => randomBetween(random, -0.18, 0.18)),
+    biasOutput: 0,
   };
 }
 
@@ -301,14 +402,21 @@ async function main() {
   const validationSamples = samples.filter(sample => sample.split === 'validation');
   const testSamples = samples.filter(sample => sample.split === 'test');
   const model = createModel(random);
+  model.depth = createDepthModel(random);
   const trainingExamples = makeTrainingExamples(trainSamples, random);
   const validationExamples = makeTrainingExamples(validationSamples, random);
   const testExamples = makeTrainingExamples(testSamples, random);
+  const depthTrainingExamples = makeDepthExamples(trainSamples, random);
+  const depthValidationExamples = makeDepthExamples(validationSamples, random);
+  const depthTestExamples = makeDepthExamples(testSamples, random);
   train(model, trainingExamples, 0.025, random);
+  trainDepth(model.depth, depthTrainingExamples, 0.01, random);
   model.training.seed = seed;
   model.training.syntheticSamples = count;
   model.training.validation = evaluate(model, validationExamples);
   model.training.test = evaluate(model, testExamples);
+  model.training.depthValidation = evaluateDepth(model.depth, depthValidationExamples);
+  model.training.depthTest = evaluateDepth(model.depth, depthTestExamples);
   await mkdir(path.dirname(modelPath), { recursive: true });
   await writeFile(modelPath, JSON.stringify(model, null, 2) + '\n');
   await mkdir(examplesPath, { recursive: true });
@@ -318,12 +426,16 @@ async function main() {
     const imageBytes = encodePng(size, size, 4, bytesOf(segmented.rgba));
     const predictedMask = Uint8Array.from(segmented.probabilities, value =>
       Math.round(Math.max(0, Math.min(1, (value - 0.5 + 0.08) / 0.16)) * 255));
-    const dataUri = `data:image/png;base64,${imageBytes.toString('base64')}`;
-    const mesh = buildExtrudedGlb({
-      rgba: segmented.rgba,
+    const silhouette = createMeshSilhouette(predictedMask, size, size);
+    const meshRgba = applyMeshSilhouette(segmented.rgba, predictedMask, silhouette, size, size);
+    const textureBytes = encodePng(size, size, 4, bytesOf(meshRgba));
+    const dataUri = `data:image/png;base64,${textureBytes.toString('base64')}`;
+    const mesh = buildImageMeshGlb({
+      rgba: meshRgba,
       width: size,
       height: size,
-      mask: segmented.probabilities,
+      mask: silhouette,
+      depthMap: predictDepth(sample.rgba, size, size, model, silhouette),
       imageDataUri: dataUri,
     });
     const parsedMesh = parseGltf(mesh);
@@ -340,7 +452,7 @@ async function main() {
     await writeFile(path.join(examplesPath, `${example}-ground-truth-mask.png`),
       encodePng(size, size, 1, bytesOf(sample.mask)));
     await writeFile(path.join(examplesPath, `${example}-predicted-cutout.png`), imageBytes);
-    await writeFile(path.join(examplesPath, `${example}-extruded.glb`), mesh);
+    await writeFile(path.join(examplesPath, `${example}-full3d.glb`), mesh);
   }
   console.log(JSON.stringify({
     dataset: output,
@@ -349,6 +461,8 @@ async function main() {
     samples: splitCounts,
     validation: model.training.validation,
     test: model.training.test,
+    depthValidation: model.training.depthValidation,
+    depthTest: model.training.depthTest,
   }, null, 2));
 }
 

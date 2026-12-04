@@ -20,7 +20,97 @@ export function processImageToCutout(rgba, width, height, model, threshold = 0.5
   return { rgba: cutout, probabilities, foregroundPixels };
 }
 
-export function buildExtrudedGlb({ rgba, width, height, mask, imageDataUri, depth = 0.08 }) {
+export function createMeshSilhouette(mask, width, height) {
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
+      width < 1 || height < 1 ||
+      !(mask instanceof Uint8Array || mask instanceof Uint8ClampedArray || mask instanceof Float32Array) ||
+      mask.length !== width * height) {
+    throw new TypeError('Invalid silhouette dimensions.');
+  }
+  const active = Uint8Array.from(mask, value =>
+    mask instanceof Float32Array ? (value >= 0.5 ? 255 : 0) : (value >= 128 ? 255 : 0));
+  if (width < 2 || height < 2) return active;
+
+  const queued = new Uint8Array((width - 1) * (height - 1));
+  const queue = [];
+  const enqueue = (x, y) => {
+    if (x < 0 || y < 0 || x >= width - 1 || y >= height - 1) return;
+    const index = y * (width - 1) + x;
+    if (queued[index]) return;
+    queued[index] = 1;
+    queue.push(index);
+  };
+  for (let y = 0; y < height - 1; y++) {
+    for (let x = 0; x < width - 1; x++) enqueue(x, y);
+  }
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    const block = queue[cursor];
+    queued[block] = 0;
+    const x = block % (width - 1);
+    const y = Math.floor(block / (width - 1));
+    const topLeft = y * width + x;
+    const topRight = topLeft + 1;
+    const bottomLeft = topLeft + width;
+    const bottomRight = bottomLeft + 1;
+    let fill = -1;
+    if (active[topLeft] && active[bottomRight] && !active[topRight] && !active[bottomLeft]) {
+      fill = mask[topRight] >= mask[bottomLeft] ? topRight : bottomLeft;
+    } else if (active[topRight] && active[bottomLeft] && !active[topLeft] && !active[bottomRight]) {
+      fill = mask[topLeft] >= mask[bottomRight] ? topLeft : bottomRight;
+    }
+    if (fill < 0) continue;
+    active[fill] = 255;
+    const changedX = fill % width;
+    const changedY = Math.floor(fill / width);
+    for (let blockY = changedY - 1; blockY <= changedY; blockY++) {
+      for (let blockX = changedX - 1; blockX <= changedX; blockX++) enqueue(blockX, blockY);
+    }
+  }
+  return active;
+}
+
+export function applyMeshSilhouette(rgba, sourceMask, silhouette, width, height) {
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
+      width < 1 || height < 1 ||
+      !(rgba instanceof Uint8Array || rgba instanceof Uint8ClampedArray) ||
+      rgba.length !== width * height * 4 ||
+      !(sourceMask instanceof Uint8Array || sourceMask instanceof Uint8ClampedArray || sourceMask instanceof Float32Array) ||
+      sourceMask.length !== width * height ||
+      !(silhouette instanceof Uint8Array) || silhouette.length !== width * height) {
+    throw new TypeError('Invalid image data for the mesh silhouette.');
+  }
+  const result = new Uint8ClampedArray(rgba);
+  for (let pixel = 0; pixel < silhouette.length; pixel++) {
+    const sourceActive = sourceMask instanceof Float32Array ? sourceMask[pixel] >= 0.5 : sourceMask[pixel] >= 128;
+    if (!silhouette[pixel] || sourceActive) continue;
+    const x = pixel % width;
+    const y = Math.floor(pixel / width);
+    const neighbors = [
+      x > 0 ? pixel - 1 : -1,
+      x + 1 < width ? pixel + 1 : -1,
+      y > 0 ? pixel - width : -1,
+      y + 1 < height ? pixel + width : -1,
+    ];
+    const color = [0, 0, 0];
+    let count = 0;
+    for (const neighbor of neighbors) {
+      if (neighbor < 0 || !silhouette[neighbor]) continue;
+      const neighborActive = sourceMask instanceof Float32Array
+        ? sourceMask[neighbor] >= 0.5
+        : sourceMask[neighbor] >= 128;
+      if (!neighborActive) continue;
+      for (let channel = 0; channel < 3; channel++) color[channel] += result[neighbor * 4 + channel];
+      count++;
+    }
+    if (!count) throw new Error('Mesh silhouette bridge has no neighboring foreground pixels.');
+    const offset = pixel * 4;
+    for (let channel = 0; channel < 3; channel++) result[offset + channel] = Math.round(color[channel] / count);
+    result[offset + 3] = 255;
+  }
+  return result;
+}
+
+export function buildImageMeshGlb({ rgba, width, height, mask, imageDataUri, depth = 0.08, depthMap }) {
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
       width < 1 || height < 1 || width > MAX_MESH_SIDE || height > MAX_MESH_SIDE ||
       !(rgba instanceof Uint8Array || rgba instanceof Uint8ClampedArray) ||
@@ -29,14 +119,11 @@ export function buildExtrudedGlb({ rgba, width, height, mask, imageDataUri, dept
       mask.length !== width * height || !Number.isFinite(depth) || depth <= 0 || depth > 1 ||
       typeof imageDataUri !== 'string' || imageDataUri.length > MAX_TEXTURE_DATA_URI ||
       !/^data:image\/(?:png|webp|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(imageDataUri)) {
-    throw new TypeError('Invalid silhouette, texture, or extrusion dimensions.');
+    throw new TypeError('Invalid silhouette, texture, or mesh dimensions.');
   }
-  const active = new Uint8Array(width * height);
+  const active = createMeshSilhouette(mask, width, height);
   let foregroundCount = 0;
-  for (let index = 0; index < active.length; index++) {
-    active[index] = mask instanceof Float32Array ? Number(mask[index] >= 0.5) : Number(mask[index] >= 128);
-    foregroundCount += active[index];
-  }
+  for (const value of active) foregroundCount += Number(value > 0);
   if (!foregroundCount) throw new Error('Cannot create a mesh from an empty silhouette.');
 
   const positions = [];
@@ -47,11 +134,55 @@ export function buildExtrudedGlb({ rgba, width, height, mask, imageDataUri, dept
   const cell = 1 / extent;
   const xStart = -width * cell / 2;
   const yStart = height * cell / 2;
-  const zFront = depth / 2;
-  const zBack = -depth / 2;
+  if (depthMap !== undefined &&
+      (!(depthMap instanceof Float32Array) || depthMap.length !== width * height ||
+       !depthMap.every(value => Number.isFinite(value) && value >= 0 && value <= 1))) {
+    throw new TypeError('Depth map must contain one normalized finite value per pixel.');
+  }
+  const vertexDepth = depthMap === undefined ? null : new Float32Array((width + 1) * (height + 1));
+  const vertexCounts = depthMap === undefined ? null : new Uint8Array((width + 1) * (height + 1));
+  if (depthMap) {
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const pixel = y * width + x;
+      if (!active[pixel]) continue;
+      for (const [vx, vy] of [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]]) {
+        const index = vy * (width + 1) + vx;
+        vertexDepth[index] += depthMap[pixel];
+        vertexCounts[index]++;
+      }
+    }
+    for (let i = 0; i < vertexDepth.length; i++) {
+      if (vertexCounts[i]) vertexDepth[i] /= vertexCounts[i];
+    }
+  }
 
-  function quad(points, normal, textureCoords) {
+  function surfacePoint(x, y, front) {
+    const surfaceDepth = vertexDepth ? vertexDepth[y * (width + 1) + x] : 0;
+    const z = front
+      ? depth / 2 + surfaceDepth * 0.32
+      : -depth / 2 - surfaceDepth * 0.12;
+    return [xStart + x * cell, yStart - y * cell, z];
+  }
+
+  function quad(points, textureCoords) {
     const base = positions.length / 3;
+    const first = [
+      points[1][0] - points[0][0],
+      points[1][1] - points[0][1],
+      points[1][2] - points[0][2],
+    ];
+    const second = [
+      points[2][0] - points[0][0],
+      points[2][1] - points[0][1],
+      points[2][2] - points[0][2],
+    ];
+    let normal = [
+      first[1] * second[2] - first[2] * second[1],
+      first[2] * second[0] - first[0] * second[2],
+      first[0] * second[1] - first[1] * second[0],
+    ];
+    const magnitude = Math.hypot(...normal);
+    normal = magnitude > 1e-8 ? normal.map(value => value / magnitude) : [0, 0, 1];
     for (let i = 0; i < 4; i++) {
       positions.push(...points[i]);
       normals.push(...normal);
@@ -69,33 +200,47 @@ export function buildExtrudedGlb({ rgba, width, height, mask, imageDataUri, dept
   }
 
   function occupied(x, y) {
-    return x >= 0 && x < width && y >= 0 && y < height && active[y * width + x] === 1;
+    return x >= 0 && x < width && y >= 0 && y < height && active[y * width + x] > 0;
   }
 
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     if (!occupied(x, y)) continue;
-    const x0 = xStart + x * cell;
-    const x1 = x0 + cell;
-    const y1 = yStart - y * cell;
-    const y0 = y1 - cell;
     const uv = pixelUv(x, y);
     const frontUv = [[uv.left, uv.top], [uv.left, uv.bottom], [uv.right, uv.bottom], [uv.right, uv.top]];
     const backUv = [[uv.left, uv.top], [uv.right, uv.top], [uv.right, uv.bottom], [uv.left, uv.bottom]];
-    quad([[x0, y1, zFront], [x0, y0, zFront], [x1, y0, zFront], [x1, y1, zFront]], [0, 0, 1], frontUv);
-    quad([[x0, y1, zBack], [x1, y1, zBack], [x1, y0, zBack], [x0, y0, zBack]], [0, 0, -1], backUv);
+    quad([
+      surfacePoint(x, y, true), surfacePoint(x, y + 1, true),
+      surfacePoint(x + 1, y + 1, true), surfacePoint(x + 1, y, true),
+    ], frontUv);
+    quad([
+      surfacePoint(x, y, false), surfacePoint(x + 1, y, false),
+      surfacePoint(x + 1, y + 1, false), surfacePoint(x, y + 1, false),
+    ], backUv);
     const center = [(x + 0.5) / width, 1 - (y + 0.5) / height];
     const solidUv = [center, center, center, center];
     if (!occupied(x, y - 1)) {
-      quad([[x0, y1, zFront], [x1, y1, zFront], [x1, y1, zBack], [x0, y1, zBack]], [0, 1, 0], solidUv);
+      quad([
+        surfacePoint(x, y, true), surfacePoint(x + 1, y, true),
+        surfacePoint(x + 1, y, false), surfacePoint(x, y, false),
+      ], solidUv);
     }
     if (!occupied(x, y + 1)) {
-      quad([[x0, y0, zFront], [x0, y0, zBack], [x1, y0, zBack], [x1, y0, zFront]], [0, -1, 0], solidUv);
+      quad([
+        surfacePoint(x, y + 1, true), surfacePoint(x, y + 1, false),
+        surfacePoint(x + 1, y + 1, false), surfacePoint(x + 1, y + 1, true),
+      ], solidUv);
     }
     if (!occupied(x + 1, y)) {
-      quad([[x1, y1, zFront], [x1, y0, zFront], [x1, y0, zBack], [x1, y1, zBack]], [1, 0, 0], solidUv);
+      quad([
+        surfacePoint(x + 1, y, true), surfacePoint(x + 1, y + 1, true),
+        surfacePoint(x + 1, y + 1, false), surfacePoint(x + 1, y, false),
+      ], solidUv);
     }
     if (!occupied(x - 1, y)) {
-      quad([[x0, y1, zFront], [x0, y1, zBack], [x0, y0, zBack], [x0, y0, zFront]], [-1, 0, 0], solidUv);
+      quad([
+        surfacePoint(x, y, true), surfacePoint(x, y, false),
+        surfacePoint(x, y + 1, false), surfacePoint(x, y + 1, true),
+      ], solidUv);
     }
   }
 
@@ -150,7 +295,7 @@ export function buildExtrudedGlb({ rgba, width, height, mask, imageDataUri, dept
       doubleSided: true,
     }],
     meshes: [{
-      name: 'Extruded image silhouette',
+      name: depthMap ? 'Predicted full 3D image mesh' : 'Extruded image silhouette',
       primitives: [{
         attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 },
         indices: 3,

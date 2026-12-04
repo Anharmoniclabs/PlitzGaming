@@ -5,8 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { execFile } from 'node:child_process';
-import { predictForeground } from '../site/background-segmenter.js';
-import { buildExtrudedGlb, processImageToCutout } from '../site/image-to-3d-orchestrator.js';
+import { predictDepth, predictForeground } from '../site/background-segmenter.js';
+import {
+  applyMeshSilhouette, buildImageMeshGlb, createMeshSilhouette, processImageToCutout,
+} from '../site/image-to-3d-orchestrator.js';
 import { parseGltf } from '../site/graphics/gltf.js';
 
 const execFileAsync = promisify(execFile);
@@ -24,6 +26,14 @@ function redDifferenceModel() {
     weightsHiddenOutput: [1],
     biasOutput: -2.5,
     defaultThreshold: 0.5,
+    depth: {
+      inputSize: 14,
+      hiddenSize: 1,
+      weightsInputHidden: Array(14).fill(0),
+      biasHidden: [1],
+      weightsHiddenOutput: [0],
+      biasOutput: 0,
+    },
   };
 }
 
@@ -44,7 +54,7 @@ test('local segmentation preserves a high-contrast subject and clears the backgr
 test('silhouette extrusion exports a textured, bounded GLB accepted by Studio', () => {
   const rgba = new Uint8Array(2 * 3 * 4).fill(255);
   const mask = new Uint8Array([0, 0, 0, 255, 0, 0]);
-  const glb = buildExtrudedGlb({
+  const glb = buildImageMeshGlb({
     rgba,
     width: 2,
     height: 3,
@@ -57,9 +67,86 @@ test('silhouette extrusion exports a textured, bounded GLB accepted by Studio', 
   assert.equal(primitive.indices.length, 36);
   assert.equal(model.images.length, 1);
   assert.equal(model.materials[0].alphaMode, 'BLEND');
-  assert.throws(() => buildExtrudedGlb({
+  assert.throws(() => buildImageMeshGlb({
     rgba, width: 2, height: 3, mask: new Uint8Array(6), imageDataUri: tinyPng,
   }), /empty silhouette/);
+});
+
+test('predicted depth creates a closed 3D surface with varying front and back geometry', () => {
+  const rgba = new Uint8Array(2 * 2 * 4).fill(200);
+  const mask = new Uint8Array(4).fill(255);
+  const depthMap = new Float32Array([0.1, 0.9, 0.7, 0.3]);
+  const glb = buildImageMeshGlb({
+    rgba,
+    width: 2,
+    height: 2,
+    mask,
+    depthMap,
+    imageDataUri: tinyPng,
+  });
+  const primitive = parseGltf(glb).meshes[0].primitives[0];
+  const z = Array.from({ length: primitive.positions.length / 3 }, (_, index) =>
+    primitive.positions[index * 3 + 2]);
+  assert.ok(Math.max(...z) - Math.min(...z) > 0.3, 'depth prediction must vary the mesh volume');
+
+  const pointKey = index => Array.from(primitive.positions.subarray(index * 3, index * 3 + 3),
+    value => value.toFixed(5)).join(',');
+  const edges = new Map();
+  for (let index = 0; index < primitive.indices.length; index += 3) {
+    const triangle = Array.from(primitive.indices.slice(index, index + 3), pointKey);
+    for (let side = 0; side < 3; side++) {
+      const endpoints = [triangle[side], triangle[(side + 1) % 3]].sort();
+      const key = endpoints.join('|');
+      edges.set(key, (edges.get(key) ?? 0) + 1);
+    }
+  }
+  assert.ok([...edges.values()].every(count => count === 2), 'closed mesh edges must each join two faces');
+  assert.throws(() => buildImageMeshGlb({
+    rgba, width: 2, height: 2, mask, depthMap: new Float32Array([0, 0, NaN, 0]),
+    imageDataUri: tinyPng,
+  }), /Depth map/);
+});
+
+test('diagonal silhouette contacts are bridged to keep the solid manifold', () => {
+  const rgba = new Uint8Array(2 * 2 * 4).fill(200);
+  const mask = new Uint8Array([255, 0, 0, 255]);
+  const silhouette = createMeshSilhouette(mask, 2, 2);
+  assert.equal(silhouette.filter(value => value > 0).length, 3);
+  const textureRgba = new Uint8ClampedArray([
+    100, 0, 0, 255, 0, 100, 0, 0,
+    0, 0, 100, 0, 100, 100, 100, 255,
+  ]);
+  const repaired = applyMeshSilhouette(textureRgba, mask, silhouette, 2, 2);
+  assert.equal(repaired[7], 255);
+  assert.ok(repaired[4] > 0 && repaired[5] > 0 && repaired[6] > 0);
+  const glb = buildImageMeshGlb({
+    rgba: new Uint8Array(2 * 2 * 4).fill(200),
+    width: 2,
+    height: 2,
+    mask,
+    imageDataUri: tinyPng,
+  });
+  const primitive = parseGltf(glb).meshes[0].primitives[0];
+  const pointKey = index => Array.from(primitive.positions.subarray(index * 3, index * 3 + 3),
+    value => value.toFixed(5)).join(',');
+  const edges = new Map();
+  for (let index = 0; index < primitive.indices.length; index += 3) {
+    const triangle = Array.from(primitive.indices.slice(index, index + 3), pointKey);
+    for (let side = 0; side < 3; side++) {
+      const endpoints = [triangle[side], triangle[(side + 1) % 3]].sort();
+      const key = endpoints.join('|');
+      edges.set(key, (edges.get(key) ?? 0) + 1);
+    }
+  }
+  assert.ok([...edges.values()].every(count => count === 2));
+});
+
+test('trained depth model predicts a normalized per-pixel map', () => {
+  const rgba = new Uint8ClampedArray(2 * 2 * 4).fill(128);
+  const depth = predictDepth(rgba, 2, 2, redDifferenceModel());
+  assert.equal(depth.length, 4);
+  assert.ok(depth.every(value => value > 0.49 && value < 0.51));
+  assert.throws(() => predictDepth(rgba, 2, 2, {}), /depth network/);
 });
 
 test('synthetic training is reproducible and exports five hold-out examples', async t => {
@@ -83,8 +170,9 @@ test('synthetic training is reproducible and exports five hold-out examples', as
   assert.deepEqual(report.splits, { train: 40, validation: 5, test: 5 });
   const files = await readdir(first.examples);
   assert.equal(files.length, 20);
-  assert.equal(files.filter(file => file.endsWith('-extruded.glb')).length, 5);
+  assert.equal(files.filter(file => file.endsWith('-full3d.glb')).length, 5);
   const model = JSON.parse(await readFile(first.model, 'utf8'));
   assert.ok(model.training.test.balancedPixelAccuracy >= 0.8);
   assert.ok(model.training.test.foregroundIoU >= 0.7);
+  assert.ok(model.training.depthTest.rootMeanSquaredError < 0.2);
 });

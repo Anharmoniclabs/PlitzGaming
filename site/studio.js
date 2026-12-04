@@ -12,7 +12,10 @@ import { createPlaytestState, stepPlaytest } from './studio-playtest.js';
 import { createEngine } from './engine.js';
 import { readProp } from './graphics/prop-mesh.js';
 import { STRIDE } from './graphics/mesh.js';
-import { buildExtrudedGlb, processImageToCutout } from './image-to-3d-orchestrator.js';
+import {
+  applyMeshSilhouette, buildImageMeshGlb, createMeshSilhouette, processImageToCutout,
+} from './image-to-3d-orchestrator.js';
+import { predictDepth } from './background-segmenter.js';
 
 // Open lazily; export and editing remain available if browser storage fails.
 let storagePromise;
@@ -562,8 +565,8 @@ async function processSelectedImage(action) {
     const context = canvas.getContext('2d', { willReadFrequently: true });
     const input = context.getImageData(0, 0, canvas.width, canvas.height);
     const threshold = Number(byId('background-threshold').value);
-    const result = processImageToCutout(input.data, canvas.width, canvas.height,
-      await loadBackgroundModel(), threshold);
+    const model = await loadBackgroundModel();
+    const result = processImageToCutout(input.data, canvas.width, canvas.height, model, threshold);
     const output = new ImageData(result.rgba, canvas.width, canvas.height);
     context.putImageData(output, 0, 0);
 
@@ -578,18 +581,31 @@ async function processSelectedImage(action) {
     }
 
     if (action !== 'mesh') throw new TypeError('Unknown image-processing action.');
-    const meshCanvas = resizeCanvas(canvas, 64);
+    const meshCanvas = resizeCanvas(canvas, 128);
     const meshPixels = meshCanvas.getContext('2d', { willReadFrequently: true })
       .getImageData(0, 0, meshCanvas.width, meshCanvas.height);
     const alpha = new Uint8Array(meshCanvas.width * meshCanvas.height);
+    const depthMask = Uint8Array.from(result.probabilities, value => Number(value >= threshold) * 255);
+    const imageDepth = predictDepth(input.data, canvas.width, canvas.height, model, depthMask);
+    const meshDepth = new Float32Array(meshCanvas.width * meshCanvas.height);
     for (let pixel = 0; pixel < alpha.length; pixel++) alpha[pixel] = meshPixels.data[pixel * 4 + 3];
+    const silhouette = createMeshSilhouette(alpha, meshCanvas.width, meshCanvas.height);
+    meshPixels.data.set(applyMeshSilhouette(
+      meshPixels.data, alpha, silhouette, meshCanvas.width, meshCanvas.height,
+    ));
+    for (let y = 0; y < meshCanvas.height; y++) for (let x = 0; x < meshCanvas.width; x++) {
+      const sourceX = Math.min(canvas.width - 1, Math.floor((x + 0.5) * canvas.width / meshCanvas.width));
+      const sourceY = Math.min(canvas.height - 1, Math.floor((y + 0.5) * canvas.height / meshCanvas.height));
+      meshDepth[y * meshCanvas.width + x] = imageDepth[sourceY * canvas.width + sourceX];
+    }
     const texture = await canvasBlob(meshCanvas, 'image/png');
     const textureBytes = new Uint8Array(await texture.arrayBuffer());
-    const glb = buildExtrudedGlb({
+    const glb = buildImageMeshGlb({
       rgba: meshPixels.data,
       width: meshCanvas.width,
       height: meshCanvas.height,
-      mask: alpha,
+      mask: silhouette,
+      depthMap: meshDepth,
       imageDataUri: `data:image/png;base64,${encodeBase64(textureBytes)}`,
     });
     if (glb.length > MAX_MODEL_BYTES) throw new RangeError('The generated mesh exceeds the 8 MiB model limit.');
@@ -607,7 +623,7 @@ async function processSelectedImage(action) {
     meshObject.scale = [source.scale[0], source.scale[2], 1];
     next.nextObjectId++;
     next.objects.push(meshObject);
-    commitEdit('Create extruded 3D mesh', next, meshObject.id);
+    commitEdit('Create full 3D model', next, meshObject.id);
   } catch (error) {
     message(`Image processing failed: ${error.message}`, true);
   } finally {

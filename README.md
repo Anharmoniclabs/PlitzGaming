@@ -27,16 +27,17 @@ See [the Studio workflow and supported formats](docs/studio.md) and [the 3D anim
 
 ### Local image-to-3D prototype
 
-Select an imported image in Studio to remove its background or create an extruded,
-textured silhouette mesh. Processing runs in the browser with no hosted inference.
-The segmentation network is a tiny task-specific MLP (11 inputs, 12 ReLU hidden
-units, 157 trainable parameters); the surrounding JavaScript orchestrator resizes
-the image, runs per-pixel foreground inference, applies the cutout, and builds a
-GLB mesh. The orchestrator is deterministic code, not a conversational model.
+Select an imported image in Studio to remove its background or create a textured
+closed mesh with predicted, variable front and back depth. Processing runs in the
+browser with no hosted inference. Two tiny task-specific MLPs predict per-pixel
+foreground and coarse depth. The segmentation MLP has 11 inputs and 157 parameters;
+the depth MLP has 14 inputs and 193 parameters, each with 12 ReLU hidden units.
+The JavaScript orchestrator applies the cutout and builds a closed, variable-depth
+GLB volume. The orchestrator is deterministic code, not a conversational model.
 
 The checked-in weights are trained specifically for this prototype on generated
-shape/background pairs. Recreate the 320-pair train/validation/test set and model
-locally with Node.js 22 or newer:
+shape/background/depth pairs. Recreate the 320-pair train/validation/test set and
+models locally with Node.js 22 or newer:
 
 ```sh
 node scripts/train-background-segmenter.mjs
@@ -44,20 +45,22 @@ node scripts/train-background-segmenter.mjs
 
 The generated dataset is written to the ignored `target/background-removal-data/`;
 the deterministic model weights and five held-out demonstrations are exported to
-`site/assets/background-segmenter.json` and `examples/image-to-3d/`. The synthetic
-test split reports 100% balanced pixel accuracy and foreground IoU on sampled
-synthetic pixels. Those numbers do **not** measure real-photo performance: this
+`site/assets/background-segmenter.json` and `examples/image-to-3d/`. On sampled
+synthetic test pixels, segmentation reports 99.79% balanced accuracy and 99.58%
+foreground IoU. Those numbers do **not** measure real-photo performance: this
 prototype may fail on real photos, gradients, shadows, hair, or low-contrast
-subjects. Use clear, high-contrast images and inspect the cutout before relying on
-the resulting mesh.
+subjects. The depth network learns rounded synthetic shape priors from shading;
+on real images it creates a coarse full-volume approximation, not the hidden
+geometry of the photographed object or a 1:1 reconstruction. Use clear images and
+inspect both silhouette and depth before relying on the result.
 
-| Demo | Input | Ground-truth mask | Model cutout | Mesh |
+| Demo | Input | Ground-truth mask | Model cutout | Full-depth mesh |
 | --- | --- | --- | --- | --- |
-| 1 | <img src="examples/image-to-3d/01-input.png" width="72" alt="Example 1 synthetic input"> | <img src="examples/image-to-3d/01-ground-truth-mask.png" width="72" alt="Example 1 ground-truth mask"> | <img src="examples/image-to-3d/01-predicted-cutout.png" width="72" alt="Example 1 model cutout"> | [GLB](examples/image-to-3d/01-extruded.glb) |
-| 2 | <img src="examples/image-to-3d/02-input.png" width="72" alt="Example 2 synthetic input"> | <img src="examples/image-to-3d/02-ground-truth-mask.png" width="72" alt="Example 2 ground-truth mask"> | <img src="examples/image-to-3d/02-predicted-cutout.png" width="72" alt="Example 2 model cutout"> | [GLB](examples/image-to-3d/02-extruded.glb) |
-| 3 | <img src="examples/image-to-3d/03-input.png" width="72" alt="Example 3 synthetic input"> | <img src="examples/image-to-3d/03-ground-truth-mask.png" width="72" alt="Example 3 ground-truth mask"> | <img src="examples/image-to-3d/03-predicted-cutout.png" width="72" alt="Example 3 model cutout"> | [GLB](examples/image-to-3d/03-extruded.glb) |
-| 4 | <img src="examples/image-to-3d/04-input.png" width="72" alt="Example 4 synthetic input"> | <img src="examples/image-to-3d/04-ground-truth-mask.png" width="72" alt="Example 4 ground-truth mask"> | <img src="examples/image-to-3d/04-predicted-cutout.png" width="72" alt="Example 4 model cutout"> | [GLB](examples/image-to-3d/04-extruded.glb) |
-| 5 | <img src="examples/image-to-3d/05-input.png" width="72" alt="Example 5 synthetic input"> | <img src="examples/image-to-3d/05-ground-truth-mask.png" width="72" alt="Example 5 ground-truth mask"> | <img src="examples/image-to-3d/05-predicted-cutout.png" width="72" alt="Example 5 model cutout"> | [GLB](examples/image-to-3d/05-extruded.glb) |
+| 1 | <img src="examples/image-to-3d/01-input.png" width="72" alt="Example 1 synthetic input"> | <img src="examples/image-to-3d/01-ground-truth-mask.png" width="72" alt="Example 1 ground-truth mask"> | <img src="examples/image-to-3d/01-predicted-cutout.png" width="72" alt="Example 1 model cutout"> | [GLB](examples/image-to-3d/01-full3d.glb) |
+| 2 | <img src="examples/image-to-3d/02-input.png" width="72" alt="Example 2 synthetic input"> | <img src="examples/image-to-3d/02-ground-truth-mask.png" width="72" alt="Example 2 ground-truth mask"> | <img src="examples/image-to-3d/02-predicted-cutout.png" width="72" alt="Example 2 model cutout"> | [GLB](examples/image-to-3d/02-full3d.glb) |
+| 3 | <img src="examples/image-to-3d/03-input.png" width="72" alt="Example 3 synthetic input"> | <img src="examples/image-to-3d/03-ground-truth-mask.png" width="72" alt="Example 3 ground-truth mask"> | <img src="examples/image-to-3d/03-predicted-cutout.png" width="72" alt="Example 3 model cutout"> | [GLB](examples/image-to-3d/03-full3d.glb) |
+| 4 | <img src="examples/image-to-3d/04-input.png" width="72" alt="Example 4 synthetic input"> | <img src="examples/image-to-3d/04-ground-truth-mask.png" width="72" alt="Example 4 ground-truth mask"> | <img src="examples/image-to-3d/04-predicted-cutout.png" width="72" alt="Example 4 model cutout"> | [GLB](examples/image-to-3d/04-full3d.glb) |
+| 5 | <img src="examples/image-to-3d/05-input.png" width="72" alt="Example 5 synthetic input"> | <img src="examples/image-to-3d/05-ground-truth-mask.png" width="72" alt="Example 5 ground-truth mask"> | <img src="examples/image-to-3d/05-predicted-cutout.png" width="72" alt="Example 5 model cutout"> | [GLB](examples/image-to-3d/05-full3d.glb) |
 
 ## Use an engine system independently
 

@@ -86,23 +86,25 @@ authoring are not implemented.
 
 Imported PNG, JPEG and WebP files begin as textured planes. Select an image to
 open **Image to 3D · prototype**, adjust the foreground threshold, then choose
-**Remove background** or **Create extruded 3D mesh**. Removal replaces the image
-asset and is undoable. Mesh creation adds a textured, low-resolution extruded
-silhouette as an editable glTF model; it does not infer a complete object, hidden
-surfaces, or a realistic 3D reconstruction.
+**Remove background** or **Create full 3D model**. Removal replaces the image
+asset and is undoable. Mesh creation adds a textured, closed, variable-depth
+volume as an editable glTF model, rather than a flat extrusion. The depth network
+predicts coarse front and back shape from synthetic shading; it is a plausible
+single-image approximation, not a 1:1 reconstruction or the true geometry of
+hidden surfaces.
 
 The browser downloads the checked-in
 [`background-segmenter.json`](../site/assets/background-segmenter.json) from this
-site and runs it locally. It is a 157-parameter MLP trained on procedural shapes
-against simple synthetic backgrounds; JavaScript orchestrates bounded image
-resizing, per-pixel inference, alpha masking and mesh generation. This is not a
-general-purpose photo segmentation model, and the synthetic test score does not
-predict performance on real photographs. High-contrast subjects on simple
-backgrounds work best. Processing is limited to 512 pixels per side, and the mesh
-is generated from a maximum 64-pixel silhouette.
+site and runs it locally. The segmentation MLP has 157 parameters; the depth MLP
+has 193. Both are trained on procedural shapes, synthetic backgrounds and shaded
+depth surfaces. JavaScript orchestrates
+bounded image resizing, per-pixel inference, alpha masking and closed mesh
+generation. This is not a general-purpose photo/depth model, and synthetic test
+scores do not predict performance on real photographs. Processing is limited to
+512 pixels per side, and the mesh is generated from a maximum 128-pixel silhouette.
 
-Regenerate the training/validation/test pairs, model and five held-out synthetic
-demonstrations with:
+Regenerate the segmentation/depth training/validation/test pairs, models and five
+held-out synthetic demonstrations with:
 
 ```sh
 node scripts/train-background-segmenter.mjs
