@@ -122,14 +122,23 @@
             <div><dt>Approx. bounds</dt><dd id="asset-detail-bounds"></dd></div>
             <div><dt>Collision</dt><dd id="asset-detail-collision"></dd></div>
           </dl>
+          <div class="animation-controls" id="model-download" hidden><button id="download-model" class="button" type="button">Download model</button></div>
         </details>
         <details id="image-tools-details" hidden>
           <summary>Image to 3D · prototype</summary>
           <div class="animation-controls">
-            <p>Runs locally with a small synthetic-trained model. It creates a closed, variable-depth volume; hidden geometry is an approximation, not a 1:1 reconstruction.</p>
+            <p>Use one image for a shallow relief, or add three matching views for a character mesh.</p>
             <label class="range-field"><span>Foreground threshold <output id="background-threshold-label">50%</output></span><input id="background-threshold" type="range" min="0.1" max="0.9" step="0.01" value="0.5"></label>
             <button id="remove-image-background" class="button" type="button">Remove background</button>
-            <button id="image-to-mesh" class="button primary" type="button">Create full 3D model</button>
+            <button id="image-to-mesh" class="button primary" type="button">Create single-view relief</button>
+            <fieldset class="character-views">
+              <legend>Four-view character mesh</legend>
+              <p>The selected image is the front. Choose separate full-body views in the same pose, cropped without labels.</p>
+              <label class="range-field">Left profile · faces left<input type="file" id="reference-left" accept="image/png,image/jpeg,image/webp"></label>
+              <label class="range-field">Back<input type="file" id="reference-back" accept="image/png,image/jpeg,image/webp"></label>
+              <label class="range-field">Right profile · faces right<input type="file" id="reference-right" accept="image/png,image/jpeg,image/webp"></label>
+              <button id="four-view-mesh" class="button primary" type="button" disabled>Create four-view mesh</button>
+            </fieldset>
           </div>
         </details>
         <details id="rig-details" open hidden>

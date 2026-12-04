@@ -84,15 +84,16 @@ authoring are not implemented.
 
 ## Experimental image-to-3D
 
-Imported PNG, JPEG and WebP files begin as textured planes. Select an image to
-open **Image to 3D · prototype**, adjust the foreground threshold, then choose
-**Remove background** or **Create full 3D model**. Removal replaces the image
-asset and is undoable. Mesh creation adds a textured, closed, variable-depth
-volume as an editable glTF model, rather than a flat extrusion. The depth network
-adds a small learned appearance correction to a smooth silhouette-aligned depth
-profile. This keeps image texture from turning into deep surface spikes. It is
-still a plausible single-image approximation, not a 1:1 reconstruction or the
-true geometry of hidden surfaces.
+Select an imported PNG, JPEG or WebP image and open **Image to 3D · prototype**.
+
+- **Remove background** applies the foreground threshold and replaces the selected image. An existing cutout with a transparent border keeps its alpha at the default 50% threshold.
+- **Create single-view relief** adds a shallow, textured mesh using the selected image and a smooth estimate of its depth.
+- **Create four-view mesh** uses the selected image as the front. Choose three separate images of the same subject and pose, with the left profile facing left, the back facing away, and the right profile facing right. Crop out labels and other figures. Studio fits the foreground in each image to a common height, estimates the volume from the four silhouettes, and maps the matching artwork to each side. The front and profiles determine width and thickness. Detail hidden in every view, including spaces between overlapping limbs, requires manual modeling.
+
+Mesh creation is undoable. Select the model and choose **Download model** under
+**Asset details** to save its GLB with the texture embedded. The generated mesh
+is an unrigged base for further modeling. The [JC sample](../examples/image-to-3d/jc-four-view.glb)
+was generated from the first four panels of the [turnaround sheet](../examples/image-to-3d/a62cab0c-2fb0-4dfb-af58-5516695a6785.png).
 
 The browser downloads the checked-in
 [`background-segmenter.json`](../site/assets/background-segmenter.json) from this
@@ -102,7 +103,7 @@ synthetic backgrounds and depth profiles. JavaScript orchestrates
 bounded image resizing, per-pixel inference, alpha masking and closed mesh
 generation. This is not a general-purpose photo/depth model, and synthetic test
 scores do not predict performance on real photographs. Processing is limited to
-512 pixels per side, and the mesh is generated from a maximum 128-pixel silhouette.
+512 pixels per side per view. Geometry uses silhouettes of up to 128 pixels per side. Four-view meshes store the artwork separately in a texture atlas of up to 1024 × 1024 pixels.
 
 Regenerate the segmentation/depth training/validation/test pairs, models and five
 held-out synthetic demonstrations with:

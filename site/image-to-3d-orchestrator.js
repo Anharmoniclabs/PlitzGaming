@@ -1,4 +1,5 @@
 import { predictForeground } from './background-segmenter.js';
+import { buildMultiviewSurface } from './multiview-mesh.js';
 
 const MAX_MESH_SIDE = 128;
 const MAX_TEXTURE_DATA_URI = 5 * 1024 * 1024;
@@ -7,13 +8,48 @@ export function processImageToCutout(rgba, width, height, model, threshold = 0.5
   if (!Number.isFinite(threshold) || threshold < 0.1 || threshold > 0.9) {
     throw new RangeError('Background threshold must be between 0.1 and 0.9.');
   }
-  const probabilities = predictForeground(rgba, width, height, model);
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
+      width < 1 || height < 1 ||
+      !(rgba instanceof Uint8Array || rgba instanceof Uint8ClampedArray) ||
+      rgba.length !== width * height * 4) {
+    throw new TypeError('Invalid image dimensions or RGBA data.');
+  }
+  // An existing cutout already identifies its background. The hidden RGB of
+  // transparent pixels is arbitrary and can match dark clothing or outlines.
+  let transparentBorder = false;
+  for (let x = 0; x < width && !transparentBorder; x++) {
+    transparentBorder = rgba[x * 4 + 3] === 0 || rgba[((height - 1) * width + x) * 4 + 3] === 0;
+  }
+  for (let y = 1; y < height - 1 && !transparentBorder; y++) {
+    const rowStart = y * width;
+    transparentBorder = rgba[rowStart * 4 + 3] === 0 || rgba[(rowStart + width - 1) * 4 + 3] === 0;
+  }
   const cutout = new Uint8ClampedArray(rgba);
   let foregroundPixels = 0;
+  if (transparentBorder) {
+    const probabilities = new Float32Array(width * height);
+    for (let pixel = 0; pixel < probabilities.length; pixel++) {
+      const alphaIndex = pixel * 4 + 3;
+      probabilities[pixel] = rgba[alphaIndex] / 255;
+      const probability = probabilities[pixel];
+      // Map the selected threshold to 50% coverage for the mesh alpha mask.
+      // With the default threshold this preserves every original alpha byte.
+      const coverage = probability < threshold
+        ? 0.5 * probability / threshold
+        : 0.5 + 0.5 * (probability - threshold) / (1 - threshold);
+      cutout[alphaIndex] = Math.round(255 * coverage);
+      if (probability >= threshold) foregroundPixels++;
+    }
+    if (!foregroundPixels) throw new Error('The image has no visible foreground at this threshold.');
+    return { rgba: cutout, probabilities, foregroundPixels };
+  }
+  const probabilities = predictForeground(rgba, width, height, model);
   for (let pixel = 0; pixel < probabilities.length; pixel++) {
+    const alphaIndex = pixel * 4 + 3;
+    if (!rgba[alphaIndex]) probabilities[pixel] = 0;
     const probability = probabilities[pixel];
     const coverage = Math.max(0, Math.min(1, (probability - threshold + 0.08) / 0.16));
-    cutout[pixel * 4 + 3] = Math.round(cutout[pixel * 4 + 3] * coverage);
+    cutout[alphaIndex] = Math.round(rgba[alphaIndex] * coverage);
     if (probability >= threshold) foregroundPixels++;
   }
   if (!foregroundPixels) throw new Error('The model found no foreground. Try a lower threshold or a clearer image.');
@@ -294,6 +330,19 @@ export function buildImageMeshGlb({ rgba, width, height, mask, imageDataUri, dep
     }
   }
 
+  const name = depthMap ? 'Predicted full 3D image mesh' : 'Extruded image silhouette';
+  return packTexturedSurface({ positions, normals, uvs, indices }, imageDataUri, name, false);
+}
+
+export function buildMultiviewMeshGlb({ views, imageDataUri }) {
+  if (typeof imageDataUri !== 'string' || imageDataUri.length > MAX_TEXTURE_DATA_URI ||
+      !/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(imageDataUri)) {
+    throw new TypeError('The four-view texture atlas must be a PNG.');
+  }
+  return packTexturedSurface(buildMultiviewSurface(views), imageDataUri, 'Four-view character mesh', true);
+}
+
+function packTexturedSurface({ positions, normals, uvs, indices }, imageDataUri, name, atlas) {
   const vertexCount = positions.length / 3;
   const indexArray = vertexCount <= 65535 ? Uint16Array.from(indices) : Uint32Array.from(indices);
   const indexComponentType = vertexCount <= 65535 ? 5123 : 5125;
@@ -317,6 +366,13 @@ export function buildImageMeshGlb({ rgba, width, height, mask, imageDataUri, dep
     addBufferView(uvBytes, 34962),
     addBufferView(indexBytes, 34963),
   ];
+  let image = { uri: imageDataUri };
+  if (atlas) {
+    const decoded = atob(imageDataUri.slice(imageDataUri.indexOf(',') + 1));
+    const bytes = Uint8Array.from(decoded, char => char.charCodeAt(0));
+    image = { bufferView: views.length, mimeType: 'image/png' };
+    views.push(addBufferView(bytes));
+  }
   const bin = new Uint8Array(byteLength);
   for (const chunk of chunks) bin.set(chunk.bytes, chunk.offset);
   const min = [Infinity, Infinity, Infinity];
@@ -337,16 +393,15 @@ export function buildImageMeshGlb({ rgba, width, height, mask, imageDataUri, dep
       { bufferView: 2, componentType: 5126, count: vertexCount, type: 'VEC2' },
       { bufferView: 3, componentType: indexComponentType, count: indexArray.length, type: 'SCALAR' },
     ],
-    images: [{ uri: imageDataUri }],
-    textures: [{ source: 0 }],
+    images: [image],
+    ...(atlas ? { samplers: [{ magFilter: 9729, minFilter: 9729, wrapS: 33071, wrapT: 33071 }] } : {}),
+    textures: [atlas ? { source: 0, sampler: 0 } : { source: 0 }],
     materials: [{
       pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicFactor: 0, roughnessFactor: 0.9 },
-      alphaMode: 'MASK',
-      alphaCutoff: 0.5,
-      doubleSided: true,
+      ...(atlas ? { alphaMode: 'OPAQUE' } : { alphaMode: 'MASK', alphaCutoff: 0.5, doubleSided: true }),
     }],
     meshes: [{
-      name: depthMap ? 'Predicted full 3D image mesh' : 'Extruded image silhouette',
+      name,
       primitives: [{
         attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 },
         indices: 3,

@@ -13,9 +13,10 @@ import { createEngine } from './engine.js';
 import { readProp } from './graphics/prop-mesh.js';
 import { STRIDE } from './graphics/mesh.js';
 import {
-  applyMeshSilhouette, buildImageMeshGlb, createMeshSilhouette, processImageToCutout,
+  applyMeshSilhouette, buildImageMeshGlb, buildMultiviewMeshGlb, createMeshSilhouette, processImageToCutout,
 } from './image-to-3d-orchestrator.js';
 import { predictDepth } from './background-segmenter.js';
+import { prepareMultiviewImages } from './multiview-images.js';
 
 // Open lazily; export and editing remain available if browser storage fails.
 let storagePromise;
@@ -40,6 +41,8 @@ let rigGeneration = 0;
 let rigRuntime;
 let rigBinding = null;
 let backgroundModelPromise;
+const additionalViews = ['left', 'back', 'right'];
+let referenceSelection;
 const modelRigs = new Map();
 const state = {
   projects: [],
@@ -551,84 +554,122 @@ function ensureImageUnchanged(projectId, objectId, sourceData) {
   return current;
 }
 
+async function singleViewMesh(canvas, input, result, model) {
+  const meshCanvas = resizeCanvas(canvas, 128);
+  const meshContext = meshCanvas.getContext('2d', { willReadFrequently: true });
+  const meshPixels = meshContext.getImageData(0, 0, meshCanvas.width, meshCanvas.height);
+  const alpha = new Uint8Array(meshCanvas.width * meshCanvas.height);
+  const depthMask = createMeshSilhouette(
+    Uint8Array.from({ length: result.rgba.length / 4 }, (_, pixel) => result.rgba[pixel * 4 + 3]),
+    canvas.width,
+    canvas.height,
+  );
+  const imageDepth = predictDepth(input.data, canvas.width, canvas.height, model, depthMask);
+  const meshDepth = new Float32Array(meshCanvas.width * meshCanvas.height);
+  for (let pixel = 0; pixel < alpha.length; pixel++) alpha[pixel] = meshPixels.data[pixel * 4 + 3];
+  const silhouette = createMeshSilhouette(alpha, meshCanvas.width, meshCanvas.height);
+  meshPixels.data.set(applyMeshSilhouette(
+    meshPixels.data, alpha, silhouette, meshCanvas.width, meshCanvas.height,
+  ));
+  meshContext.putImageData(meshPixels, 0, 0);
+  for (let y = 0; y < meshCanvas.height; y++) for (let x = 0; x < meshCanvas.width; x++) {
+    const sourceX = Math.min(canvas.width - 1, Math.floor((x + 0.5) * canvas.width / meshCanvas.width));
+    const sourceY = Math.min(canvas.height - 1, Math.floor((y + 0.5) * canvas.height / meshCanvas.height));
+    meshDepth[y * meshCanvas.width + x] = imageDepth[sourceY * canvas.width + sourceX];
+  }
+  const texture = await canvasBlob(meshCanvas, 'image/png');
+  const textureBytes = new Uint8Array(await texture.arrayBuffer());
+  const glb = buildImageMeshGlb({
+    rgba: meshPixels.data,
+    width: meshCanvas.width,
+    height: meshCanvas.height,
+    mask: silhouette,
+    depth: 0.03,
+    depthMap: meshDepth,
+    imageDataUri: `data:image/png;base64,${encodeBase64(textureBytes)}`,
+  });
+  const extent = Math.max(meshCanvas.width, meshCanvas.height);
+  return { glb, widthFactor: extent / meshCanvas.width, heightFactor: extent / meshCanvas.height, heightFraction: 1 };
+}
+
+async function fourViewMesh(front, files, model, threshold) {
+  const canvases = { front };
+  for (const view of additionalViews) {
+    try {
+      const prepared = await prepareImageImport(files[view]);
+      canvases[view] = await decodeImageCanvas(prepared.asset, 512);
+    } catch (error) {
+      throw new Error(`${view} reference: ${error.message}`);
+    }
+  }
+  const prepared = await prepareMultiviewImages(canvases, model, threshold);
+  const view = prepared.views.front;
+  const heightFraction = view.bounds.height / view.sourceHeight;
+  return {
+    glb: buildMultiviewMeshGlb(prepared),
+    widthFactor: view.bounds.width / view.sourceWidth * view.height / view.width,
+    heightFactor: heightFraction,
+    heightFraction,
+  };
+}
+
 async function processSelectedImage(action) {
   const selected = activeObject();
   if (selected?.type !== 'image' || state.play || state.importBusy || state.imageProcessing) return;
   const projectId = state.project.id;
   const objectId = selected.id;
+  const files = action === 'four-view'
+    ? Object.fromEntries(additionalViews.map(view => [view, byId(`reference-${view}`).files[0]]))
+    : null;
+  if (files && additionalViews.some(view => !files[view])) return;
+  const threshold = Number(byId('background-threshold').value);
   const sourceData = selected.asset.data;
   const sourceAsset = structuredClone(selected.asset);
   state.imageProcessing = true;
   refreshInspector();
   try {
     const canvas = await decodeImageCanvas(sourceAsset, 512);
-    const context = canvas.getContext('2d', { willReadFrequently: true });
-    const input = context.getImageData(0, 0, canvas.width, canvas.height);
-    const threshold = Number(byId('background-threshold').value);
     const model = await loadBackgroundModel();
-    const result = processImageToCutout(input.data, canvas.width, canvas.height, model, threshold);
-    const output = new ImageData(result.rgba, canvas.width, canvas.height);
-    context.putImageData(output, 0, 0);
-
-    if (action === 'remove-background') {
-      const { bytes, mime } = await encodeCutout(canvas);
-      ensureImageUnchanged(projectId, objectId, sourceData);
-      const next = structuredClone(state.project);
-      const updated = next.objects.find(object => object.id === objectId);
-      updated.asset = { kind: 'image', mime, data: encodeBase64(bytes) };
-      commitEdit('Remove image background', next, state.selected);
-      return;
+    let mesh;
+    if (files) {
+      mesh = await fourViewMesh(canvas, files, model, threshold);
+    } else {
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      const input = context.getImageData(0, 0, canvas.width, canvas.height);
+      const result = processImageToCutout(input.data, canvas.width, canvas.height, model, threshold);
+      context.putImageData(new ImageData(result.rgba, canvas.width, canvas.height), 0, 0);
+      if (action === 'remove-background') {
+        const { bytes, mime } = await encodeCutout(canvas);
+        ensureImageUnchanged(projectId, objectId, sourceData);
+        const next = structuredClone(state.project);
+        const updated = next.objects.find(object => object.id === objectId);
+        updated.asset = { kind: 'image', mime, data: encodeBase64(bytes) };
+        commitEdit('Remove image background', next, state.selected);
+        return;
+      }
+      mesh = await singleViewMesh(canvas, input, result, model);
     }
-
-    if (action !== 'mesh') throw new TypeError('Unknown image-processing action.');
-    const meshCanvas = resizeCanvas(canvas, 128);
-    const meshPixels = meshCanvas.getContext('2d', { willReadFrequently: true })
-      .getImageData(0, 0, meshCanvas.width, meshCanvas.height);
-    const alpha = new Uint8Array(meshCanvas.width * meshCanvas.height);
-    const depthMask = createMeshSilhouette(
-      Uint8Array.from(result.probabilities, value => Number(value >= threshold) * 255),
-      canvas.width,
-      canvas.height,
-    );
-    const imageDepth = predictDepth(input.data, canvas.width, canvas.height, model, depthMask);
-    const meshDepth = new Float32Array(meshCanvas.width * meshCanvas.height);
-    for (let pixel = 0; pixel < alpha.length; pixel++) alpha[pixel] = meshPixels.data[pixel * 4 + 3];
-    const silhouette = createMeshSilhouette(alpha, meshCanvas.width, meshCanvas.height);
-    meshPixels.data.set(applyMeshSilhouette(
-      meshPixels.data, alpha, silhouette, meshCanvas.width, meshCanvas.height,
-    ));
-    for (let y = 0; y < meshCanvas.height; y++) for (let x = 0; x < meshCanvas.width; x++) {
-      const sourceX = Math.min(canvas.width - 1, Math.floor((x + 0.5) * canvas.width / meshCanvas.width));
-      const sourceY = Math.min(canvas.height - 1, Math.floor((y + 0.5) * canvas.height / meshCanvas.height));
-      meshDepth[y * meshCanvas.width + x] = imageDepth[sourceY * canvas.width + sourceX];
-    }
-    const texture = await canvasBlob(meshCanvas, 'image/png');
-    const textureBytes = new Uint8Array(await texture.arrayBuffer());
-    const glb = buildImageMeshGlb({
-      rgba: meshPixels.data,
-      width: meshCanvas.width,
-      height: meshCanvas.height,
-      mask: silhouette,
-      depth: 0.03,
-      depthMap: meshDepth,
-      imageDataUri: `data:image/png;base64,${encodeBase64(textureBytes)}`,
-    });
+    const { glb } = mesh;
     if (glb.length > MAX_MODEL_BYTES) throw new RangeError('The generated mesh exceeds the 8 MiB model limit.');
-    const imageObject = ensureImageUnchanged(projectId, objectId, sourceData);
+    ensureImageUnchanged(projectId, objectId, sourceData);
     const next = structuredClone(state.project);
     if (next.objects.length >= MAX_OBJECTS) throw new RangeError(`A scene can contain up to ${MAX_OBJECTS} objects.`);
     const source = next.objects.find(object => object.id === objectId);
+    // The GLB already includes the image aspect ratio. Apply only the remaining scene scale.
+    const limitScale = value => Math.max(0.01, Math.min(1000, value));
+    const scaleX = limitScale(source.scale[0] * mesh.widthFactor);
+    const scaleY = limitScale(source.scale[2] * mesh.heightFactor);
     const meshObject = makeObject(
       next.nextObjectId,
       'model',
       `${source.name.slice(0, 56)} 3D`,
-      [imageObject.position[0], imageObject.position[1] + imageObject.scale[2] / 2 + 0.02, imageObject.position[2]],
+      [source.position[0], source.position[1] + source.scale[2] * mesh.heightFraction / 2 + 0.02, source.position[2]],
       { kind: 'gltf', data: encodeBase64(glb) },
     );
-    meshObject.scale = [source.scale[0], source.scale[2], 1];
+    meshObject.scale = [scaleX, scaleY, Math.min(scaleX, scaleY)];
     next.nextObjectId++;
     next.objects.push(meshObject);
-    commitEdit('Create full 3D model', next, meshObject.id);
+    commitEdit(files ? 'Create four-view mesh' : 'Create full 3D model', next, meshObject.id);
   } catch (error) {
     message(`Image processing failed: ${error.message}`, true);
   } finally {
@@ -644,6 +685,11 @@ function refreshProjectAssets() {
 
 function refreshInspector() {
   const object = activeObject();
+  const referenceKey = object?.type === 'image' ? `${state.project.id}:${object.id}` : null;
+  if (referenceSelection !== referenceKey) {
+    for (const view of additionalViews) byId(`reference-${view}`).value = '';
+    referenceSelection = referenceKey;
+  }
   byId('empty-inspector').hidden = Boolean(object);
   byId('inspector-form').hidden = !object;
   if (!object) return;
@@ -678,9 +724,13 @@ function refreshInspector() {
   byId('asset-detail-bounds').textContent = `${dimensions.map(size => size.toFixed(2)).join(' × ')} m`;
   byId('asset-detail-collision').textContent =
     ['cube', 'building', 'sphere', 'tree'].includes(object.type) ? 'Solid in playtest' : 'No collider';
+  byId('model-download').hidden = object.type !== 'model';
   byId('image-tools-details').hidden = object.type !== 'image';
+  const busy = Boolean(state.play || state.importBusy || state.imageProcessing);
+  for (const view of additionalViews) byId(`reference-${view}`).disabled = busy;
+  byId('four-view-mesh').disabled = busy || additionalViews.some(view => !byId(`reference-${view}`).files.length);
   for (const id of ['remove-image-background', 'image-to-mesh']) {
-    byId(id).disabled = Boolean(state.play || state.importBusy || state.imageProcessing);
+    byId(id).disabled = busy;
   }
   byId('background-threshold').disabled = Boolean(state.play || state.imageProcessing);
   for (const input of document.querySelectorAll('[data-vector]')) {
@@ -989,6 +1039,7 @@ async function importAsset(file) {
   } finally {
     state.importBusy = false;
     byId('asset-file').value = '';
+    refreshInspector();
   }
 }
 
@@ -1387,6 +1438,20 @@ byId('sample-model').addEventListener('click', async () => {
 byId('asset-import').addEventListener('click', () => byId('asset-file').click());
 byId('asset-file').addEventListener('change', event => importAsset(event.target.files[0]));
 byId('remove-image-background').addEventListener('click', () => processSelectedImage('remove-background'));
+for (const view of additionalViews) byId(`reference-${view}`).addEventListener('change', refreshInspector);
+byId('four-view-mesh').addEventListener('click', () => processSelectedImage('four-view'));
+byId('download-model').addEventListener('click', () => {
+  const object = activeObject();
+  if (object?.type !== 'model') return;
+  const bytes = decodeBase64(object.asset.data);
+  const binary = bytes[0] === 0x67 && bytes[1] === 0x6c && bytes[2] === 0x54 && bytes[3] === 0x46;
+  const url = URL.createObjectURL(new Blob([bytes], { type: binary ? 'model/gltf-binary' : 'model/gltf+json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${safeFilename(object.name)}.${binary ? 'glb' : 'gltf'}`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
 byId('image-to-mesh').addEventListener('click', () => processSelectedImage('mesh'));
 byId('background-threshold').addEventListener('input', event => {
   byId('background-threshold-label').textContent = `${Math.round(Number(event.target.value) * 100)}%`;
