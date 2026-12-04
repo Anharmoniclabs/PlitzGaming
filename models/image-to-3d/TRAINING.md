@@ -4,6 +4,8 @@
 
 Select **Runtime → Change runtime type → GPU**, run the cell and connect your Google Drive. The cell prepares a small sample of licensed meshes, renders registered RGB, foreground masks and depth, then fine-tunes the two networks already used by Studio. The default is four objects per source, four 96 × 96 views per object and six epochs. An accepted source can contribute fewer objects. The source report records what happened to each one.
 
+On a fresh Colab VM the cell checks that Blender can start with Cycles. When needed it downloads and verifies the official 352 MiB Linux build of Blender 4.3.2, then installs it in the VM cache. Allow 2 GiB of free VM disk for setup. If an earlier run stopped at `apt-get update`, run the updated notebook with the same settings to reuse its Drive folder and recorded training commit. A checkpoint with a saved manifest resumes without renderer setup.
+
 ## Notebook controls
 
 | Control | Effect |
