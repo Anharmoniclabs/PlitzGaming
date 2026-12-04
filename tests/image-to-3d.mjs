@@ -66,28 +66,33 @@ test('silhouette extrusion exports a textured, bounded GLB accepted by Studio', 
   assert.equal(primitive.positions.length / 3, 24);
   assert.equal(primitive.indices.length, 36);
   assert.equal(model.images.length, 1);
-  assert.equal(model.materials[0].alphaMode, 'BLEND');
+  assert.equal(model.materials[0].alphaMode, 'MASK');
   assert.throws(() => buildImageMeshGlb({
     rgba, width: 2, height: 3, mask: new Uint8Array(6), imageDataUri: tinyPng,
   }), /empty silhouette/);
 });
 
 test('predicted depth creates a closed 3D surface with varying front and back geometry', () => {
-  const rgba = new Uint8Array(2 * 2 * 4).fill(200);
-  const mask = new Uint8Array(4).fill(255);
-  const depthMap = new Float32Array([0.1, 0.9, 0.7, 0.3]);
+  const width = 7;
+  const height = 7;
+  const rgba = new Uint8Array(width * height * 4).fill(200);
+  const mask = new Uint8Array(width * height).fill(255);
+  const depthMap = Float32Array.from({ length: width * height }, (_, pixel) =>
+    (pixel % width) / (width - 1));
   const glb = buildImageMeshGlb({
     rgba,
-    width: 2,
-    height: 2,
+    width,
+    height,
     mask,
     depthMap,
     imageDataUri: tinyPng,
   });
   const primitive = parseGltf(glb).meshes[0].primitives[0];
-  const z = Array.from({ length: primitive.positions.length / 3 }, (_, index) =>
-    primitive.positions[index * 3 + 2]);
-  assert.ok(Math.max(...z) - Math.min(...z) > 0.3, 'depth prediction must vary the mesh volume');
+  const frontZ = Array.from({ length: primitive.positions.length / 3 }, (_, index) =>
+    primitive.positions[index * 3 + 2]).filter(value => value > 0);
+  assert.ok(Math.max(...frontZ) - Math.min(...frontZ) > 0.1,
+    'smoothed depth prediction must still vary the front surface');
+  assert.equal(parseGltf(glb).materials[0].alphaMode, 'MASK');
 
   const pointKey = index => Array.from(primitive.positions.subarray(index * 3, index * 3 + 3),
     value => value.toFixed(5)).join(',');
@@ -101,8 +106,36 @@ test('predicted depth creates a closed 3D surface with varying front and back ge
     }
   }
   assert.ok([...edges.values()].every(count => count === 2), 'closed mesh edges must each join two faces');
+  const noisyDepth = Float32Array.from({ length: width * height }, (_, pixel) =>
+    (Math.floor(pixel / width) + pixel % width) % 2);
+  const smoothed = parseGltf(buildImageMeshGlb({
+    rgba,
+    width,
+    height,
+    mask,
+    depthMap: noisyDepth,
+    imageDataUri: tinyPng,
+  })).meshes[0].primitives[0];
+  const frontPoints = new Map();
+  for (let index = 0; index < smoothed.positions.length; index += 3) {
+    const x = smoothed.positions[index];
+    const y = smoothed.positions[index + 1];
+    const z = smoothed.positions[index + 2];
+    if (z > 0) frontPoints.set(`${x.toFixed(5)},${y.toFixed(5)}`, z);
+  }
+  const maxNeighborStep = Math.max(...[...frontPoints].flatMap(([key, z]) => {
+    const [x, y] = key.split(',').map(Number);
+    return [[x + 1 / width, y], [x, y - 1 / height]].flatMap(([nextX, nextY]) => {
+      const neighbor = frontPoints.get(`${nextX.toFixed(5)},${nextY.toFixed(5)}`);
+      return neighbor === undefined ? [] : [Math.abs(z - neighbor)];
+    });
+  }));
+  assert.ok(maxNeighborStep < 0.12, 'depth smoothing should remove one-pixel spikes');
+  const smallRgba = new Uint8Array(2 * 2 * 4).fill(200);
+  const smallMask = new Uint8Array(4).fill(255);
   assert.throws(() => buildImageMeshGlb({
-    rgba, width: 2, height: 2, mask, depthMap: new Float32Array([0, 0, NaN, 0]),
+    rgba: smallRgba, width: 2, height: 2, mask: smallMask,
+    depthMap: new Float32Array([0, 0, NaN, 0]),
     imageDataUri: tinyPng,
   }), /Depth map/);
 });

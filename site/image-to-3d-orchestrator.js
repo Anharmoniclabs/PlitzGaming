@@ -142,12 +142,31 @@ export function buildImageMeshGlb({ rgba, width, height, mask, imageDataUri, dep
   const vertexDepth = depthMap === undefined ? null : new Float32Array((width + 1) * (height + 1));
   const vertexCounts = depthMap === undefined ? null : new Uint8Array((width + 1) * (height + 1));
   if (depthMap) {
+    const smoothedDepth = new Float32Array(depthMap.length);
+    const weights = [1, 4, 6, 4, 1];
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const pixel = y * width + x;
+      if (!active[pixel]) continue;
+      let total = 0;
+      let weightTotal = 0;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        const neighborX = x + dx;
+        const neighborY = y + dy;
+        if (neighborX < 0 || neighborX >= width || neighborY < 0 || neighborY >= height) continue;
+        const neighbor = neighborY * width + neighborX;
+        if (!active[neighbor]) continue;
+        const weight = weights[dx + 2] * weights[dy + 2];
+        total += depthMap[neighbor] * weight;
+        weightTotal += weight;
+      }
+      smoothedDepth[pixel] = total / weightTotal;
+    }
     for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
       const pixel = y * width + x;
       if (!active[pixel]) continue;
       for (const [vx, vy] of [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]]) {
         const index = vy * (width + 1) + vx;
-        vertexDepth[index] += depthMap[pixel];
+        vertexDepth[index] += smoothedDepth[pixel];
         vertexCounts[index]++;
       }
     }
@@ -159,12 +178,30 @@ export function buildImageMeshGlb({ rgba, width, height, mask, imageDataUri, dep
   function surfacePoint(x, y, front) {
     const surfaceDepth = vertexDepth ? vertexDepth[y * (width + 1) + x] : 0;
     const z = front
-      ? depth / 2 + surfaceDepth * 0.32
-      : -depth / 2 - surfaceDepth * 0.12;
+      ? depth / 2 + surfaceDepth * 0.2
+      : -depth / 2 - surfaceDepth * 0.08;
     return [xStart + x * cell, yStart - y * cell, z];
   }
 
-  function quad(points, textureCoords) {
+  function surfaceNormal(x, y, front) {
+    if (!vertexDepth) return front ? [0, 0, 1] : [0, 0, -1];
+    const zAt = (vx, vy) => {
+      const index = vy * (width + 1) + vx;
+      const value = vertexCounts?.[index] ? vertexDepth[index] : vertexDepth[y * (width + 1) + x];
+      return front ? depth / 2 + value * 0.2 : -depth / 2 - value * 0.08;
+    };
+    const left = Math.max(0, x - 1);
+    const right = Math.min(width, x + 1);
+    const top = Math.max(0, y - 1);
+    const bottom = Math.min(height, y + 1);
+    const dzdx = (zAt(right, y) - zAt(left, y)) / Math.max(cell, (right - left) * cell);
+    const dzdy = (zAt(x, top) - zAt(x, bottom)) / Math.max(cell, (bottom - top) * cell);
+    const normal = front ? [-dzdx, -dzdy, 1] : [dzdx, dzdy, -1];
+    const magnitude = Math.hypot(...normal);
+    return normal.map(value => value / magnitude);
+  }
+
+  function quad(points, textureCoords, smoothNormals) {
     const base = positions.length / 3;
     const first = [
       points[1][0] - points[0][0],
@@ -185,7 +222,7 @@ export function buildImageMeshGlb({ rgba, width, height, mask, imageDataUri, dep
     normal = magnitude > 1e-8 ? normal.map(value => value / magnitude) : [0, 0, 1];
     for (let i = 0; i < 4; i++) {
       positions.push(...points[i]);
-      normals.push(...normal);
+      normals.push(...(smoothNormals?.[i] ?? normal));
       uvs.push(...textureCoords[i]);
     }
     indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
@@ -211,11 +248,17 @@ export function buildImageMeshGlb({ rgba, width, height, mask, imageDataUri, dep
     quad([
       surfacePoint(x, y, true), surfacePoint(x, y + 1, true),
       surfacePoint(x + 1, y + 1, true), surfacePoint(x + 1, y, true),
-    ], frontUv);
+    ], frontUv, [
+      surfaceNormal(x, y, true), surfaceNormal(x, y + 1, true),
+      surfaceNormal(x + 1, y + 1, true), surfaceNormal(x + 1, y, true),
+    ]);
     quad([
       surfacePoint(x, y, false), surfacePoint(x + 1, y, false),
       surfacePoint(x + 1, y + 1, false), surfacePoint(x, y + 1, false),
-    ], backUv);
+    ], backUv, [
+      surfaceNormal(x, y, false), surfaceNormal(x + 1, y, false),
+      surfaceNormal(x + 1, y + 1, false), surfaceNormal(x, y + 1, false),
+    ]);
     const center = [(x + 0.5) / width, 1 - (y + 0.5) / height];
     const solidUv = [center, center, center, center];
     if (!occupied(x, y - 1)) {
@@ -291,7 +334,8 @@ export function buildImageMeshGlb({ rgba, width, height, mask, imageDataUri, dep
     textures: [{ source: 0 }],
     materials: [{
       pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicFactor: 0, roughnessFactor: 0.9 },
-      alphaMode: 'BLEND',
+      alphaMode: 'MASK',
+      alphaCutoff: 0.5,
       doubleSided: true,
     }],
     meshes: [{
