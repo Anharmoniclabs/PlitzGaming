@@ -1,5 +1,5 @@
 import {
-  MAX_OBJECTS, MAX_PROJECTS, OBJECT_TYPES, createProject, makeObject,
+  MAX_MODEL_BYTES, MAX_OBJECTS, MAX_PROJECTS, OBJECT_TYPES, createProject, makeObject,
   validateProject, validateProjectStore, validateImageBytes,
 } from './studio-model.js';
 import { createHistory } from './studio-history.js';
@@ -12,6 +12,7 @@ import { createPlaytestState, stepPlaytest } from './studio-playtest.js';
 import { createEngine } from './engine.js';
 import { readProp } from './graphics/prop-mesh.js';
 import { STRIDE } from './graphics/mesh.js';
+import { buildExtrudedGlb, processImageToCutout } from './image-to-3d-orchestrator.js';
 
 // Open lazily; export and editing remain available if browser storage fails.
 let storagePromise;
@@ -35,6 +36,7 @@ let rigRuntimePromise;
 let rigGeneration = 0;
 let rigRuntime;
 let rigBinding = null;
+let backgroundModelPromise;
 const modelRigs = new Map();
 const state = {
   projects: [],
@@ -70,6 +72,7 @@ const state = {
   snap: false,
   axis: 'free',
   importBusy: false,
+  imageProcessing: false,
   clipIndex: 0,
   jointIndex: null,
 };
@@ -471,6 +474,148 @@ function encodeBase64(bytes) {
   return btoa(binary);
 }
 
+function loadBackgroundModel() {
+  if (!backgroundModelPromise) {
+    backgroundModelPromise = fetch(new URL('./assets/background-segmenter.json', import.meta.url))
+      .then(response => {
+        if (!response.ok) throw new Error(`Segmentation model could not load (HTTP ${response.status}).`);
+        return response.json();
+      })
+      .catch(error => {
+        backgroundModelPromise = null;
+        throw error;
+      });
+  }
+  return backgroundModelPromise;
+}
+
+async function decodeImageCanvas(asset, maxSide) {
+  const url = URL.createObjectURL(new Blob([decodeBase64(asset.data)], { type: asset.mime }));
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const scale = Math.min(1, maxSide / image.naturalWidth, maxSide / image.naturalHeight);
+    const width = Math.max(1, Math.round(image.naturalWidth * scale));
+    const height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!context) throw new Error('Image processing canvas is unavailable.');
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(image, 0, 0, width, height);
+    return canvas;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function resizeCanvas(source, maxSide) {
+  const scale = Math.min(1, maxSide / source.width, maxSide / source.height);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(source.width * scale));
+  canvas.height = Math.max(1, Math.round(source.height * scale));
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) throw new Error('Image processing canvas is unavailable.');
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+function canvasBlob(canvas, mime, quality) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error(`Could not encode ${mime} image.`)), mime, quality);
+  });
+}
+
+async function encodeCutout(canvas) {
+  const blob = await canvasBlob(canvas, 'image/png');
+  const prepared = await prepareImageImport(new File([blob], 'cutout.png', { type: blob.type }));
+  return { bytes: decodeBase64(prepared.asset.data), mime: prepared.asset.mime };
+}
+
+function ensureImageUnchanged(projectId, objectId, sourceData) {
+  if (state.project?.id !== projectId) {
+    throw new Error('The active project changed while the image was processing. Run the action again.');
+  }
+  const current = state.project.objects.find(object => object.id === objectId);
+  if (current?.type !== 'image' || current.asset.data !== sourceData) {
+    throw new Error('The source image changed while it was processing. Run the action again.');
+  }
+  return current;
+}
+
+async function processSelectedImage(action) {
+  const selected = activeObject();
+  if (selected?.type !== 'image' || state.play || state.importBusy || state.imageProcessing) return;
+  const projectId = state.project.id;
+  const objectId = selected.id;
+  const sourceData = selected.asset.data;
+  const sourceAsset = structuredClone(selected.asset);
+  state.imageProcessing = true;
+  refreshInspector();
+  try {
+    const canvas = await decodeImageCanvas(sourceAsset, 512);
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    const input = context.getImageData(0, 0, canvas.width, canvas.height);
+    const threshold = Number(byId('background-threshold').value);
+    const result = processImageToCutout(input.data, canvas.width, canvas.height,
+      await loadBackgroundModel(), threshold);
+    const output = new ImageData(result.rgba, canvas.width, canvas.height);
+    context.putImageData(output, 0, 0);
+
+    if (action === 'remove-background') {
+      const { bytes, mime } = await encodeCutout(canvas);
+      ensureImageUnchanged(projectId, objectId, sourceData);
+      const next = structuredClone(state.project);
+      const updated = next.objects.find(object => object.id === objectId);
+      updated.asset = { kind: 'image', mime, data: encodeBase64(bytes) };
+      commitEdit('Remove image background', next, state.selected);
+      return;
+    }
+
+    if (action !== 'mesh') throw new TypeError('Unknown image-processing action.');
+    const meshCanvas = resizeCanvas(canvas, 64);
+    const meshPixels = meshCanvas.getContext('2d', { willReadFrequently: true })
+      .getImageData(0, 0, meshCanvas.width, meshCanvas.height);
+    const alpha = new Uint8Array(meshCanvas.width * meshCanvas.height);
+    for (let pixel = 0; pixel < alpha.length; pixel++) alpha[pixel] = meshPixels.data[pixel * 4 + 3];
+    const texture = await canvasBlob(meshCanvas, 'image/png');
+    const textureBytes = new Uint8Array(await texture.arrayBuffer());
+    const glb = buildExtrudedGlb({
+      rgba: meshPixels.data,
+      width: meshCanvas.width,
+      height: meshCanvas.height,
+      mask: alpha,
+      imageDataUri: `data:image/png;base64,${encodeBase64(textureBytes)}`,
+    });
+    if (glb.length > MAX_MODEL_BYTES) throw new RangeError('The generated mesh exceeds the 8 MiB model limit.');
+    const imageObject = ensureImageUnchanged(projectId, objectId, sourceData);
+    const next = structuredClone(state.project);
+    if (next.objects.length >= MAX_OBJECTS) throw new RangeError(`A scene can contain up to ${MAX_OBJECTS} objects.`);
+    const source = next.objects.find(object => object.id === objectId);
+    const meshObject = makeObject(
+      next.nextObjectId,
+      'model',
+      `${source.name.slice(0, 56)} 3D`,
+      [imageObject.position[0], imageObject.position[1] + imageObject.scale[2] / 2 + 0.02, imageObject.position[2]],
+      { kind: 'gltf', data: encodeBase64(glb) },
+    );
+    meshObject.scale = [source.scale[0], source.scale[2], 1];
+    next.nextObjectId++;
+    next.objects.push(meshObject);
+    commitEdit('Create extruded 3D mesh', next, meshObject.id);
+  } catch (error) {
+    message(`Image processing failed: ${error.message}`, true);
+  } finally {
+    state.imageProcessing = false;
+    refreshInspector();
+  }
+}
+
 function refreshProjectAssets() {
   viewportRenderer?.load(state.project);
   prepareModelRigs();
@@ -512,6 +657,11 @@ function refreshInspector() {
   byId('asset-detail-bounds').textContent = `${dimensions.map(size => size.toFixed(2)).join(' × ')} m`;
   byId('asset-detail-collision').textContent =
     ['cube', 'building', 'sphere', 'tree'].includes(object.type) ? 'Solid in playtest' : 'No collider';
+  byId('image-tools-details').hidden = object.type !== 'image';
+  for (const id of ['remove-image-background', 'image-to-mesh']) {
+    byId(id).disabled = Boolean(state.play || state.importBusy || state.imageProcessing);
+  }
+  byId('background-threshold').disabled = Boolean(state.play || state.imageProcessing);
   for (const input of document.querySelectorAll('[data-vector]')) {
     const values = object[input.dataset.vector];
     input.value = Number(values[Number(input.dataset.axis)].toFixed(2));
@@ -1215,6 +1365,11 @@ byId('sample-model').addEventListener('click', async () => {
 });
 byId('asset-import').addEventListener('click', () => byId('asset-file').click());
 byId('asset-file').addEventListener('change', event => importAsset(event.target.files[0]));
+byId('remove-image-background').addEventListener('click', () => processSelectedImage('remove-background'));
+byId('image-to-mesh').addEventListener('click', () => processSelectedImage('mesh'));
+byId('background-threshold').addEventListener('input', event => {
+  byId('background-threshold-label').textContent = `${Math.round(Number(event.target.value) * 100)}%`;
+});
 byId('animation-clip').addEventListener('change', event => {
   stopAnimation();
   state.clipIndex = Number(event.target.value);

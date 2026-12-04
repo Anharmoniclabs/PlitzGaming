@@ -10,7 +10,7 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="./" aria-label="Plitz Studio home">
+    <a class="brand" href="./studio.html" aria-label="Plitz Studio home">
       <span class="brand-mark" aria-hidden="true">///</span><strong>PLITZ</strong><span class="brand-divider"></span><span class="brand-sub">STUDIO</span>
     </a>
     <div class="project-controls">
@@ -24,7 +24,6 @@
       <button id="delete-project" class="button danger-button" type="button">Delete</button>
       <button id="save-project" class="button primary" type="button">Save</button>
       <button id="playtest-button" class="button play-button" type="button" aria-pressed="false">▶ Playtest</button>
-      <a class="button exit-link" href="./">Exit studio</a>
     </div>
     <input id="project-file" type="file" accept=".plitz,.json,application/json" hidden>
   </header>
@@ -81,7 +80,7 @@
           <label class="search"><span aria-hidden="true">⌕</span><input id="asset-search" type="search" placeholder="Search assets…" aria-label="Search assets"></label>
           <button id="asset-import" class="button" type="button" title="Import glTF/GLB, cooked meshes, or PNG/JPEG/WebP images up to 64 MiB; large images are resized for the scene">Import asset</button>
           <button id="sample-model" class="button" type="button">Load rig sample</button>
-          <span class="asset-note">glTF / GLB · meshes · textures</span>
+          <span class="asset-note">glTF / GLB · meshes · images up to 64 MiB</span>
         </div>
         <div id="asset-list" class="asset-list"></div>
         <input id="asset-file" type="file" accept=".glb,.gltf,.pmsh,.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" hidden>
@@ -123,6 +122,15 @@
             <div><dt>Approx. bounds</dt><dd id="asset-detail-bounds"></dd></div>
             <div><dt>Collision</dt><dd id="asset-detail-collision"></dd></div>
           </dl>
+        </details>
+        <details id="image-tools-details" hidden>
+          <summary>Image to 3D · prototype</summary>
+          <div class="animation-controls">
+            <p>Runs locally with a small model trained on synthetic shapes. Best with a clear, high-contrast background; real photos may need cleanup.</p>
+            <label class="range-field"><span>Foreground threshold <output id="background-threshold-label">50%</output></span><input id="background-threshold" type="range" min="0.1" max="0.9" step="0.01" value="0.5"></label>
+            <button id="remove-image-background" class="button" type="button">Remove background</button>
+            <button id="image-to-mesh" class="button primary" type="button">Create extruded 3D mesh</button>
+          </div>
         </details>
         <details id="rig-details" open hidden>
           <summary>3D skeleton</summary>

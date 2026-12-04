@@ -1,8 +1,10 @@
 # Plitz Studio workflow
 
-Serve `site` with `python3 -m http.server 8080 --directory site`, then open
-`http://localhost:8080/studio.html`. Studio uses the engine's WebGL material renderer;
-its scene view is an isometric 3D camera and Map is an overhead camera.
+Run `./scripts/launch-studio.sh` from the repository root, then open
+`http://localhost:41731/studio.html`. Slipstream has its own launcher,
+`./scripts/launch-slipstream.sh`, and runs independently at `http://localhost:41732/`.
+Studio uses the engine's WebGL material renderer; its scene view is an isometric
+3D camera and Map is an overhead camera.
 
 ## Build and edit a scene
 
@@ -78,7 +80,38 @@ silently altered model. External URIs, compressed meshes/textures, morph targets
 additional weight sets and required unsupported extensions are not supported.
 Normal, roughness/metalness and other PBR texture maps are outside this material
 path. New-bone construction, weight painting, retargeting, IK and clip keyframe
-authoring are not implemented. Images are textured planes, not photo-to-3D meshes.
+authoring are not implemented.
+
+## Experimental image-to-3D
+
+Imported PNG, JPEG and WebP files begin as textured planes. Select an image to
+open **Image to 3D · prototype**, adjust the foreground threshold, then choose
+**Remove background** or **Create extruded 3D mesh**. Removal replaces the image
+asset and is undoable. Mesh creation adds a textured, low-resolution extruded
+silhouette as an editable glTF model; it does not infer a complete object, hidden
+surfaces, or a realistic 3D reconstruction.
+
+The browser downloads the checked-in
+[`background-segmenter.json`](../site/assets/background-segmenter.json) from this
+site and runs it locally. It is a 157-parameter MLP trained on procedural shapes
+against simple synthetic backgrounds; JavaScript orchestrates bounded image
+resizing, per-pixel inference, alpha masking and mesh generation. This is not a
+general-purpose photo segmentation model, and the synthetic test score does not
+predict performance on real photographs. High-contrast subjects on simple
+backgrounds work best. Processing is limited to 512 pixels per side, and the mesh
+is generated from a maximum 64-pixel silhouette.
+
+Regenerate the training/validation/test pairs, model and five held-out synthetic
+demonstrations with:
+
+```sh
+node scripts/train-background-segmenter.mjs
+```
+
+Generated pairs are written to the ignored `target/background-removal-data/`.
+The checked-in model and demonstration inputs, masks, cutouts and GLBs are under
+`site/assets/` and [`examples/image-to-3d/`](../examples/image-to-3d/). These five
+examples are procedural illustrations, not real-photo benchmarks.
 
 ## Saving and recovery
 
