@@ -140,7 +140,7 @@ test('asset byte and aggregate limits reject data before base64 decoding', () =>
     project.objects.push(makeObject(4, 'image', 'Oversized', [0, 0, 0], {
       kind: 'image', mime: 'image/png', data: Buffer.alloc(MAX_IMAGE_BYTES + 1).toString('base64'),
     }));
-    assert.throws(() => validateProject(project), /256 KiB size limit/);
+    assert.throws(() => validateProject(project), /8 MiB size limit/);
     assert.equal(decoded, 0);
     project.objects[3].asset = { kind: 'pmsh', data: 'A'.repeat(300_000) };
     project.objects[3].type = 'mesh';

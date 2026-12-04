@@ -33,6 +33,20 @@ and restores the editor camera and selection when stopped. Its current player
 simulation supports primitive collisions, walking and jumping; imported models
 have no generated colliders.
 
+## Image planes
+
+Import PNG, JPEG or static WebP artwork up to **64 MiB**, **16384 pixels per side**
+and **33,554,432 pixels total**. Studio checks the source header before decoding.
+Images that already fit the texture limits retain their original encoded bytes.
+Larger images are resized with their aspect ratio and transparency preserved,
+then encoded as PNG. If the PNG still exceeds 8 MiB, Studio reduces its dimensions
+further. The status bar reports the resulting texture dimensions and size.
+
+For example, a 3072 × 4608 uncompressed PNG is accepted and resized to at most
+2731 × 4096 for the scene. The original file on disk is unchanged. Projects save
+the prepared texture, so exporting or reopening a project does not need the
+original source file. Image planes still count toward the project asset budget.
+
 ## Textured glTF and general 3D animation
 
 **Load rig sample** adds a textured three-joint banner to the current scene. It is
@@ -120,8 +134,9 @@ assets and joint overrides. Import validates the entire candidate and decodes it
 images before changing the active project.
 
 Current bounded inputs: 20 projects, 256 scene objects per project, 8 MiB per glTF
-file, 16 MiB of encoded assets per project, 192 KiB per PM01 mesh, 256 KiB per image
-plane, and 4096 pixels per texture side. These are validation limits, not a promise
+file, 16 MiB of base64-encoded assets per project, 192 KiB per PM01 mesh, 8 MiB per
+prepared image plane, and 4096 pixels per texture side. The larger source-image
+limits above apply only while preparing an import. These are validation limits, not a promise
 of interactive performance at every maximum. The general rig engine and importer
 also bound node, joint, keyframe and geometry counts.
 
@@ -142,6 +157,8 @@ The Studio browser fixture uses a fresh profile and real mouse/touch input. Set
 `CHROME_BIN` when Chrome is not on PATH. Its checks cover inspector operations,
 grouped transform undo, cancelled drags, save/edit/switch, playtest isolation,
 malformed imports, draft recovery, legacy migration, concurrent saves and projects
-larger than localStorage's usual quota. Model/rig tests cover actual Rust/WASM
+larger than localStorage's usual quota. Large-image coverage imports a generated
+3072 × 4608, 42.5 MB PNG, saves and reloads its prepared texture, and checks source
+size/pixel limits. Model/rig tests cover actual Rust/WASM
 sampling and weighted deformation. Software-GPU checks do not qualify the user's
 physical GPU or establish a large-scene frame-rate claim.

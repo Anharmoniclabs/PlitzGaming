@@ -4,6 +4,7 @@ import {
 } from './studio-model.js';
 import { createHistory } from './studio-history.js';
 import { createBrowserProjectStorage } from './studio-project-db.js';
+import { prepareImageImport } from './studio-image-import.js';
 import { StudioViewport } from './studio-viewport.js';
 import { createRigEngine } from './rig-engine.js';
 import { parseGltf } from './graphics/gltf.js';
@@ -24,7 +25,6 @@ function storage() {
 }
 const MAX_FILE_BYTES = 24 * 1024 * 1024;
 const MAX_MESH_BYTES = 192 * 1024;
-const MAX_IMAGE_BYTES = 256 * 1024;
 const glyphs = {
   camera: '▣', light: '☼', player: '⚑', cube: '◧', sphere: '●', tree: '♣',
   building: '▥', rig: '⌁', mesh: '⬡', image: '▧', model: '⬢',
@@ -532,21 +532,9 @@ function canvasBlob(canvas, mime, quality) {
 }
 
 async function encodeCutout(canvas) {
-  let candidate = canvas;
-  while (true) {
-    const blob = await canvasBlob(candidate, 'image/webp', 0.9);
-    const mime = blob.type;
-    if (!['image/png', 'image/webp'].includes(mime)) {
-      throw new TypeError(`The browser returned an unsupported image format: ${mime || 'unknown'}.`);
-    }
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    validateImageBytes(bytes, mime);
-    if (bytes.length <= MAX_IMAGE_BYTES) return { bytes, mime };
-    if (candidate.width <= 64 && candidate.height <= 64) {
-      throw new RangeError('The transparent image still exceeds the 256 KiB asset limit.');
-    }
-    candidate = resizeCanvas(candidate, Math.max(64, Math.floor(Math.max(candidate.width, candidate.height) * 0.75)));
-  }
+  const blob = await canvasBlob(canvas, 'image/png');
+  const prepared = await prepareImageImport(new File([blob], 'cutout.png', { type: blob.type }));
+  return { bytes: decodeBase64(prepared.asset.data), mime: prepared.asset.mime };
 }
 
 function ensureImageUnchanged(projectId, objectId, sourceData) {
@@ -939,6 +927,7 @@ async function importAsset(file) {
     let type;
     let asset;
     let scale = null;
+    let importDetails = '';
     if (/\.(gltf|glb)$/i.test(file.name)) {
       if (file.size > 8 * 1024 * 1024) throw new RangeError('glTF/GLB files must be no larger than 8 MiB.');
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -956,22 +945,24 @@ async function importAsset(file) {
       type = 'mesh';
       asset = { kind: 'pmsh', data: encodeBase64(bytes) };
     } else {
-      if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-        throw new TypeError('Choose a self-contained glTF/GLB model, cooked .pmsh mesh, or PNG, JPEG, or WebP image.');
-      }
-      if (file.size > MAX_IMAGE_BYTES) throw new RangeError('Image files must be smaller than 256 KiB.');
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const metadata = validateImageBytes(bytes, file.type);
-      const [width, height] = await imageDimensions(file);
-      if (!((width === metadata.width && height === metadata.height) || (file.type === 'image/jpeg' && width === metadata.height && height === metadata.width))) throw new Error('Image dimensions do not match its header.');
+      message(`Preparing ${file.name} for import…`);
+      const prepared = await prepareImageImport(file);
+      const { width, height } = prepared;
       type = 'image';
-      asset = { kind: 'image', mime: file.type, data: encodeBase64(bytes) };
-      scale = [Math.max(0.01, width / Math.max(width, height)), 1, Math.max(0.01, height / Math.max(width, height))];
+      asset = prepared.asset;
+      // Use the original aspect ratio, including for very narrow artwork. Keep
+      // both axes inside the editor's minimum scale without stretching a side.
+      const unit = Math.min(Math.max(prepared.sourceWidth, prepared.sourceHeight),
+        Math.min(prepared.sourceWidth, prepared.sourceHeight) * 100);
+      scale = [prepared.sourceWidth / unit, 1, prepared.sourceHeight / unit];
+      if (prepared.optimized) {
+        importDetails = ` Texture prepared: ${width} × ${height}, ${(prepared.textureBytes / (1024 * 1024)).toFixed(2)} MiB. Original file unchanged.`;
+      }
     }
     if (state.project !== targetProject || state.play) throw new Error('The scene changed during import. Import the asset again in the intended scene.');
     const basename = file.name.replace(/\.[^.]+$/, '').trim().slice(0, 64);
     if (!createSceneObject(type, asset, basename || OBJECT_TYPES[type].label, scale)) return;
-    message(`Imported ${file.name} into the scene.`);
+    message(`Imported ${file.name} into the scene.${importDetails}`);
   } catch (error) {
     message(`Could not import asset: ${error.message}`, true);
   } finally {

@@ -8,6 +8,7 @@
 <script type="module">
 import { createProject, makeObject } from '../../site/studio-model.js';
 import { createBrowserProjectStorage } from '../../site/studio-project-db.js';
+import { prepareImageImport } from '../../site/studio-image-import.js';
 const result = document.querySelector('#result');
 const checks = [];
 const savedKey = 'plitz.studio.projects.v1';
@@ -83,6 +84,63 @@ async function upload(id, filename, contents, type) {
   el(id).files = transfer.files;
   el(id).dispatchEvent(new (win().Event)('change', { bubbles: true }));
 }
+// A real, lossless RGB PNG with uncompressed DEFLATE blocks. Its large byte
+// count exercises source import limits without keeping a private user image in
+// the repository or using padding that a decoder could ignore.
+const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
+  let crc = value;
+  for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+  return crc >>> 0;
+});
+function pngChunk(type, bytes) {
+  const header = new Uint8Array(8);
+  new DataView(header.buffer).setUint32(0, bytes.length);
+  header.set(new TextEncoder().encode(type), 4);
+  let crc = 0xffffffff;
+  for (let i = 4; i < 8; i++) crc = crcTable[(crc ^ header[i]) & 255] ^ (crc >>> 8);
+  for (const byte of bytes) crc = crcTable[(crc ^ byte) & 255] ^ (crc >>> 8);
+  const checksum = new Uint8Array(4);
+  new DataView(checksum.buffer).setUint32(0, (crc ^ 0xffffffff) >>> 0);
+  return [header, bytes, checksum];
+}
+function pngHeader(width, height) {
+  const header = new Uint8Array(13), view = new DataView(header.buffer);
+  view.setUint32(0, width); view.setUint32(4, height);
+  header[8] = 8; header[9] = 2;
+  return [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), ...pngChunk('IHDR', header)];
+}
+function largeSourcePng(width, height) {
+  const stride = width * 3 + 1;
+  const raw = new Uint8Array(stride * height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const offset = y * stride + 1 + x * 3;
+    const teal = ((x >> 8) + (y >> 8)) % 2 === 0;
+    raw[offset] = teal ? 20 : 240;
+    raw[offset + 1] = teal ? 180 : 180;
+    raw[offset + 2] = teal ? 210 : 30;
+  }
+  const blocks = Math.ceil(raw.length / 65535);
+  const compressed = new Uint8Array(raw.length + blocks * 5 + 6);
+  compressed.set([0x78, 0x01]);
+  let cursor = 2;
+  for (let offset = 0; offset < raw.length; offset += 65535) {
+    const count = Math.min(65535, raw.length - offset);
+    compressed[cursor++] = offset + count === raw.length ? 1 : 0;
+    compressed[cursor++] = count & 255; compressed[cursor++] = count >>> 8;
+    compressed[cursor++] = (~count) & 255; compressed[cursor++] = ((~count) >>> 8) & 255;
+    compressed.set(raw.subarray(offset, offset + count), cursor);
+    cursor += count;
+  }
+  let a = 1, b = 0;
+  for (let offset = 0; offset < raw.length; offset += 5552) {
+    const end = Math.min(offset + 5552, raw.length);
+    for (let i = offset; i < end; i++) { a += raw[i]; b += a; }
+    a %= 65521; b %= 65521;
+  }
+  new DataView(compressed.buffer).setUint32(cursor, ((b << 16) | a) >>> 0);
+  return new Blob([...pngHeader(width, height), ...pngChunk('IDAT', compressed), ...pngChunk('IEND', new Uint8Array())], { type: 'image/png' });
+}
+
 async function run() {
   // This fixture is served only by the runner on a fresh, ephemeral origin.
   localStorage.removeItem(savedKey);
@@ -170,7 +228,7 @@ async function run() {
   select('Edited after save');
   checks.push('invalid project import leaves current scene intact');
 
-  const imageResponse = await fetch('/site/examples/image-to-3d/01-input.png');
+  const imageResponse = await fetch('/examples/image-to-3d/01-input.png');
   check(imageResponse.ok, 'Synthetic image-to-3D example is missing');
   await upload('asset-file', 'synthetic-example.png', await imageResponse.arrayBuffer(), 'image/png');
   await until(() => rows().some(node => node.textContent.includes('synthetic-example')), 'Synthetic image was not imported');
@@ -254,6 +312,87 @@ async function run() {
   click('undo');
   await until(() => Math.abs(Number(jointRotation().value) - 25) < 0.01, 'Undo reset did not retain the edited rest pose');
   checks.push(`textured GLB skin/clip rendering (${texturePixels} teal pixels, ${deformedPixels} deformed pixels); joint editing/undo/redo/reset/save/reopen`);
+
+  const sourcePortrait = largeSourcePng(3072, 4608);
+  check(sourcePortrait.size > 25_000 * 1024, 'Image regression source does not exceed the original upload failure size');
+  await upload('asset-file', 'large-portrait.png', sourcePortrait, 'image/png');
+  await until(() => rows().some(node => node.textContent.includes('large-portrait')), 'Large portrait source was not imported', 15000);
+  check(el('status-message').textContent.includes('Texture prepared'), 'Large-image import did not report source preparation');
+  select('large-portrait');
+  setPosition([0, 0, 0]);
+  for (const [axis, value] of [[0, 8], [2, 8]]) change(doc().querySelector(`[data-vector="scale"][data-axis="${axis}"]`), value);
+  click('map-view');
+  let portraitPixels = 0;
+  const portraitVisible = () => {
+    click('focus-selected');
+    const canvas = el('scene-canvas'), gl = canvas.getContext('webgl');
+    const pixels = new Uint8Array(canvas.width * canvas.height * 4);
+    gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    portraitPixels = 0;
+    for (let i = 0; i < pixels.length; i += 4) if (cyan(pixels, i)) portraitPixels++;
+    return portraitPixels > 5000;
+  };
+  await until(portraitVisible, 'Prepared portrait texture did not become visible in WebGL');
+  click('save-project');
+  await until(() => el('save-indicator').dataset.dirty === 'false', 'Prepared portrait project did not save');
+  const imageStore = await createBrowserProjectStorage();
+  const imageLibrary = await imageStore.readSaved(); imageStore.close();
+  const savedPortrait = imageLibrary.projects.flatMap(project => project.objects).find(object => object.name === 'large-portrait');
+  check(savedPortrait?.asset.mime === 'image/png', 'Prepared portrait was not saved as lossless PNG');
+  const decodedPortrait = new Image();
+  decodedPortrait.src = `data:${savedPortrait.asset.mime};base64,${savedPortrait.asset.data}`;
+  await decodedPortrait.decode();
+  check(decodedPortrait.width <= 4096 && decodedPortrait.height === 4096, 'Portrait was not prepared within the texture dimension limit');
+  check(Math.abs(decodedPortrait.width / decodedPortrait.height - 3072 / 4608) < 0.0003, 'Portrait preparation changed its aspect ratio');
+  const preparedBytes = atob(savedPortrait.asset.data).length;
+  check(preparedBytes <= 8 * 1024 * 1024, 'Prepared portrait exceeded the runtime texture byte limit');
+  await load();
+  select('large-portrait');
+  check(el('asset-detail-type').textContent.includes('image'), 'Prepared portrait did not reopen as an image asset');
+  click('map-view');
+  await until(portraitVisible, 'Prepared portrait texture did not render after reload');
+  const imageCount = rows().length;
+  const oversizedSource = new Blob([sourcePortrait, new Uint8Array(64 * 1024 * 1024 + 1 - sourcePortrait.size)], { type: 'image/png' });
+  await upload('asset-file', 'oversized-source.png', oversizedSource, 'image/png');
+  await until(() => /64.*MiB/i.test(el('status-message').textContent), 'Oversized image source was not rejected before decode');
+  check(rows().length === imageCount, 'Oversized image source changed the scene');
+  const overPixels = new Blob([...pngHeader(8192, 8192), ...pngChunk('IEND', new Uint8Array())], { type: 'image/png' });
+  await upload('asset-file', 'over-pixel-budget.png', overPixels, 'image/png');
+  await until(() => /pixels/i.test(el('status-message').textContent), 'Image pixel budget was not checked before decode');
+  check(rows().length === imageCount && el('object-name').value === 'large-portrait', 'Invalid image dimensions changed the scene or selection');
+  const thinCanvas = document.createElement('canvas');
+  thinCanvas.width = 1; thinCanvas.height = 4096;
+  const thinContext = thinCanvas.getContext('2d');
+  thinContext.fillStyle = '#1496c8'; thinContext.fillRect(0, 0, 1, 4096);
+  const thinPng = await new Promise(resolve => thinCanvas.toBlob(resolve, 'image/png'));
+  await upload('asset-file', 'thin-portrait.png', thinPng, 'image/png');
+  await until(() => rows().some(node => node.textContent.includes('thin-portrait')), 'Extreme-aspect PNG was not imported');
+  select('thin-portrait');
+  const thinX = Number(doc().querySelector('[data-vector="scale"][data-axis="0"]').value);
+  const thinZ = Number(doc().querySelector('[data-vector="scale"][data-axis="2"]').value);
+  check(Math.abs(thinX / thinZ - 1 / 4096) < 1e-12, 'Extreme-aspect image plane was stretched by the minimum scale');
+  click('save-project');
+  await until(() => el('save-indicator').dataset.dirty === 'false', 'Extreme-aspect image project did not save');
+  const thinStore = await createBrowserProjectStorage();
+  const thinLibrary = await thinStore.readSaved(); thinStore.close();
+  const savedThin = thinLibrary.projects.flatMap(project => project.objects).find(object => object.name === 'thin-portrait');
+  check(savedThin && savedThin.scale.every(value => value >= 0.01 && value <= 1000) && Math.abs(savedThin.scale[0] / savedThin.scale[2] - 1 / 4096) < 1e-12, 'Extreme-aspect image saved an invalid or distorted plane scale');
+  const alphaCanvas = document.createElement('canvas');
+  alphaCanvas.width = alphaCanvas.height = 2;
+  const alphaContext = alphaCanvas.getContext('2d');
+  alphaContext.fillStyle = 'rgba(255,0,0,0.5)';
+  alphaContext.fillRect(0, 0, 1, 1);
+  const alphaPng = await new Promise(resolve => alphaCanvas.toBlob(resolve, 'image/png'));
+  const preparedAlpha = await prepareImageImport(new File([alphaPng], 'alpha.png', { type: 'image/png' }));
+  check(!preparedAlpha.optimized, 'Small texture was unnecessarily re-encoded');
+  check(preparedAlpha.asset.data === btoa(String.fromCharCode(...new Uint8Array(await alphaPng.arrayBuffer()))), 'Small PNG source bytes were not preserved');
+  const alphaImage = new Image();
+  alphaImage.src = `data:${preparedAlpha.asset.mime};base64,${preparedAlpha.asset.data}`;
+  await alphaImage.decode();
+  alphaContext.clearRect(0, 0, 2, 2); alphaContext.drawImage(alphaImage, 0, 0);
+  const alphaPixels = alphaContext.getImageData(0, 0, 2, 2).data;
+  check(alphaPixels[3] >= 127 && alphaPixels[3] <= 128 && alphaPixels[7] === 0, 'Image preparation changed semi-transparent or transparent pixels');
+  checks.push(`large PNG import/save/reopen (${sourcePortrait.size} source bytes → ${preparedBytes} texture bytes; ${decodedPortrait.width}×${decodedPortrait.height}); byte/pixel limits preserve scene; small PNG bytes and alpha retained; 1×4096 image plane aspect saved exactly`);
   select('Edited after save');
   name('Recover this cube');
   await until(() => el('save-indicator').textContent.includes('Draft'), 'Recovery checkpoint was not written');

@@ -21,6 +21,8 @@ The launchers serve the same static assets on different ports; Studio opens dire
 
 The editor includes object search, per-axis transforms, snapping, duplication, focus/pan/zoom, and undo/redo. Projects and recovery drafts use IndexedDB, with migration of existing localStorage saves. A failed import preserves the current scene; another tab cannot overwrite an observed newer checkpoint. Export `.plitz.json` files for portable backups.
 
+Import PNG, JPEG or static WebP artwork up to 64 MiB. Studio prepares large images as textures of up to 4096 pixels per side and 8 MiB, preserving aspect ratio and transparency. The original file stays unchanged; the prepared texture is saved with the project.
+
 See [the Studio workflow and supported formats](docs/studio.md) and [the 3D animation engine](docs/3d-animation.md). This is an evolving editor: skin weights are imported, joint creation/weight painting and IK are not included, and its walk-around playtest is not a game packaging pipeline. The older static PM01 cooker remains available independently.
 
 ### Local image-to-3D prototype
